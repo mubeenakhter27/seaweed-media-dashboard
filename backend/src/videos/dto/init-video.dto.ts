@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsNumber, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class InitVideoDto {
   @IsString()
@@ -18,9 +18,9 @@ export class InitVideoDto {
   @IsString()
   contentType?: string;
 
+  // Ignored. Live recordings do not know the final size at init.
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  @Min(1)
   size?: number;
 }

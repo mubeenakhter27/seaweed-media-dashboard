@@ -51,7 +51,9 @@ You can also:
 C) Manual curl (same 3 steps ML will implement)
 -----------------------------------------------
 Init now returns playUrl immediately (even while uploading).
-ML can put that URL in the other app payload right away.
+Do NOT send file size on init (live recording). Size is unknown until complete.
+Other app: send playUrl now; poll GET {playUrl}/meta for { status, size }.
+size is 0 while uploading; real size after complete.
 Until complete, GET playUrl returns 425; after complete it streams the video.
 
 1) Init (creates Mongo row + starts S3 multipart on SeaweedFS)

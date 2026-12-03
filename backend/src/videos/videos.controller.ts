@@ -31,6 +31,11 @@ export class VideosController {
     return this.videos.list();
   }
 
+  @Get('play/:playToken/meta')
+  async playMeta(@Param('playToken') playToken: string) {
+    return this.videos.getByPlayTokenPublic(playToken);
+  }
+
   @Get('play/:playToken')
   async playByToken(
     @Param('playToken') playToken: string,

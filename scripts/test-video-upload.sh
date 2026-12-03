@@ -46,16 +46,17 @@ else:
 ' "$BASE_URL" "$1"
 }
 
-echo "1) INIT — playUrl is issued here (ML can send this to the other app now)"
+echo "1) INIT — no file size (live recording). playUrl is issued here."
 INIT_JSON="$(curl -sS "${AUTH[@]}" -H 'Content-Type: application/json' \
-  -d "{\"name\":\"self-test\",\"mlJobId\":\"local-test\",\"originalName\":\"$NAME\",\"contentType\":\"video/mp4\",\"size\":$SIZE}" \
+  -d "{\"name\":\"self-test\",\"mlJobId\":\"local-test\",\"originalName\":\"$NAME\",\"contentType\":\"video/mp4\"}" \
   "$BASE_URL/api/videos/uploads")"
 echo "$INIT_JSON"
 ID="$(json_get id <<<"$INIT_JSON")"
 PLAY_URL="$(abs_url "$(json_get playUrl <<<"$INIT_JSON")")"
 echo "upload id = $ID"
 echo "playUrl (from first response) = $PLAY_URL"
-echo "ML payload example: {\"mlJobId\":\"local-test\",\"playUrl\":\"$PLAY_URL\"}"
+echo "ML payload example: {\"mlJobId\":\"local-test\",\"playUrl\":\"$PLAY_URL\",\"size\":null}"
+echo "Other app can poll ${PLAY_URL}/meta for status/size (size is 0 until complete)"
 
 echo
 echo "1b) HIT playUrl BEFORE upload is done (expect 425 / not ready)"
@@ -64,6 +65,9 @@ echo "HTTP $BEFORE_CODE  $(cat /tmp/play-before.json 2>/dev/null || true)"
 if [[ "$BEFORE_CODE" != "425" && "$BEFORE_CODE" != "409" ]]; then
   echo "NOTE: expected 425 while uploading; got $BEFORE_CODE"
 fi
+echo "meta while uploading:"
+curl -sS "${PLAY_URL}/meta"
+echo
 
 echo
 echo "2) SPLIT into ${PART_SIZE_MB}MB parts and UPLOAD"

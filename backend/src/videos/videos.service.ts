@@ -40,11 +40,6 @@ export class VideosService {
   }
 
   async init(dto: InitVideoDto) {
-    if (dto.size && dto.size > this.maxSizeBytes()) {
-      throw new BadRequestException(
-        `Video too large. Max ${this.maxSizeBytes()} bytes`,
-      );
-    }
     const contentType = dto.contentType || 'video/mp4';
     const originalName = dto.originalName || `${dto.name}.mp4`;
     const prefix = (process.env.VIDEO_PREFIX || 'ml-videos').replace(
@@ -64,7 +59,7 @@ export class VideosService {
       s3Bucket: multipart.bucket,
       contentType,
       size: 0,
-      expectedSize: dto.size || 0,
+      expectedSize: 0,
       status: 'uploading',
       uploadId: multipart.uploadId,
       parts: [],
@@ -123,9 +118,9 @@ export class VideosService {
       }
     }
     const total = doc.parts.reduce((sum, p) => sum + (p.size || 0), 0);
-    if (doc.expectedSize && total !== doc.expectedSize) {
+    if (total > this.maxSizeBytes()) {
       throw new BadRequestException(
-        `Size mismatch: expected ${doc.expectedSize}, got ${total}`,
+        `Video too large. Max ${this.maxSizeBytes()} bytes`,
       );
     }
 
@@ -179,6 +174,11 @@ export class VideosService {
     return doc;
   }
 
+  async getByPlayTokenPublic(playToken: string) {
+    const doc = await this.getByPlayToken(playToken);
+    return this.toPublic(doc.toObject());
+  }
+
   private async requireUploading(id: string) {
     const doc = await this.videoModel.findById(id);
     if (!doc) {
@@ -192,13 +192,19 @@ export class VideosService {
 
   private toPublic(item: any) {
     const id = String(item._id);
+    const uploaded = (item.parts || []).reduce(
+      (sum: number, p: any) => sum + (p.size || 0),
+      0,
+    );
+    const ready = item.status === 'ready';
     return {
       id,
       name: item.name,
       mlJobId: item.mlJobId,
       originalName: item.originalName,
       contentType: item.contentType,
-      size: item.size,
+      size: ready ? item.size : 0,
+      bytesReceived: ready ? item.size : uploaded,
       expectedSize: item.expectedSize,
       status: item.status,
       s3Key: item.s3Key,
