@@ -214,11 +214,11 @@ export default function App() {
           <div className="thumbs">
             {videos.map((vid) => (
               <article className="thumb" key={vid.id}>
-                {vid.playUrl ? (
+                {vid.status === 'ready' && vid.playUrl ? (
                   <video src={vid.playUrl} controls preload="metadata" />
                 ) : (
                   <p className="empty" style={{ padding: 12 }}>
-                    Status: {vid.status}
+                    Status: {vid.status} — playUrl is already issued; file not ready yet
                   </p>
                 )}
                 <div className="meta">

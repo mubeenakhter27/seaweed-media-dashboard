@@ -50,6 +50,10 @@ You can also:
 
 C) Manual curl (same 3 steps ML will implement)
 -----------------------------------------------
+Init now returns playUrl immediately (even while uploading).
+ML can put that URL in the other app payload right away.
+Until complete, GET playUrl returns 425; after complete it streams the video.
+
 1) Init (creates Mongo row + starts S3 multipart on SeaweedFS)
 
   curl -sS -H 'Content-Type: application/json' -d '{

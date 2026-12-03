@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { S3StorageService } from '../s3/s3.service';
 import { VideoRecord, VideoDocument } from './schemas/video.schema';
 import { InitVideoDto } from './dto/init-video.dto';
@@ -69,6 +69,7 @@ export class VideosService {
       uploadId: multipart.uploadId,
       parts: [],
       source: 'ml-chunked',
+      playToken: randomBytes(24).toString('hex'),
     });
     return this.toPublic(doc.toObject());
   }
@@ -170,6 +171,14 @@ export class VideosService {
     return doc;
   }
 
+  async getByPlayToken(playToken: string) {
+    const doc = await this.videoModel.findOne({ playToken });
+    if (!doc) {
+      throw new NotFoundException('Video not found');
+    }
+    return doc;
+  }
+
   private async requireUploading(id: string) {
     const doc = await this.videoModel.findById(id);
     if (!doc) {
@@ -183,7 +192,6 @@ export class VideosService {
 
   private toPublic(item: any) {
     const id = String(item._id);
-    const ready = item.status === 'ready';
     return {
       id,
       name: item.name,
@@ -198,7 +206,27 @@ export class VideosService {
       partSize: this.partSizeBytes(),
       partsReceived: (item.parts || []).map((p: any) => p.partNumber),
       createdAt: item.createdAt,
-      playUrl: ready ? `/api/videos/${id}/file` : null,
+      playUrl: this.buildPlayUrl(item.playToken, id),
     };
+  }
+
+  private buildPlayUrl(playToken: string | undefined, id: string) {
+    const path = playToken
+      ? `/api/videos/play/${playToken}`
+      : `/api/videos/${id}/file`;
+    const base = this.publicBase();
+    return base ? `${base}${path}` : path;
+  }
+
+  private publicBase() {
+    const explicit = (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '');
+    if (explicit) {
+      return explicit;
+    }
+    const domain = (process.env.DOMAIN || '').trim();
+    if (domain) {
+      return `https://${domain.replace(/^https?:\/\//, '')}`;
+    }
+    return '';
   }
 }

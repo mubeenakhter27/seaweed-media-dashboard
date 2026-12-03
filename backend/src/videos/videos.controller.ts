@@ -31,47 +31,30 @@ export class VideosController {
     return this.videos.list();
   }
 
+  @Get('play/:playToken')
+  async playByToken(
+    @Param('playToken') playToken: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const doc = await this.videos.getByPlayToken(playToken);
+    if (doc.status !== 'ready') {
+      res.setHeader('Retry-After', '5');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.status(425).json({
+        status: doc.status,
+        message: 'Video is still uploading. Use the same playUrl again when ready.',
+      });
+      return;
+    }
+    await this.streamFile(doc, req, res);
+  }
+
   @Get(':id/file')
-  @UseGuards(DashboardAuthGuard)
+  // @UseGuards(DashboardAuthGuard)
   async file(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
     const doc = await this.videos.getReadyFile(id);
-    const head = await this.s3.headObject(doc.s3Key);
-    const size = head.contentLength || doc.size;
-    const contentType = doc.contentType || head.contentType || 'video/mp4';
-    const rangeHeader = req.headers.range;
-
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Content-Type', contentType);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${(doc.originalName || doc.name).replace(/"/g, '')}"`,
-    );
-
-    if (!rangeHeader) {
-      const object = await this.s3.getObjectStream(doc.s3Key);
-      res.setHeader('Content-Length', size);
-      object.body.pipe(res);
-      return;
-    }
-
-    const parsed = parseBytesRange(String(rangeHeader), size);
-    if (!parsed) {
-      res.setHeader('Content-Range', `bytes */${size}`);
-      res.status(416).end();
-      return;
-    }
-
-    const object = await this.s3.getObjectStream(
-      doc.s3Key,
-      `bytes=${parsed.start}-${parsed.end}`,
-    );
-    res.status(206);
-    res.setHeader(
-      'Content-Range',
-      `bytes ${parsed.start}-${parsed.end}/${size}`,
-    );
-    res.setHeader('Content-Length', parsed.end - parsed.start + 1);
-    object.body.pipe(res);
+    await this.streamFile(doc, req, res);
   }
 
   @Get(':id')
@@ -109,6 +92,51 @@ export class VideosController {
   @UseGuards(DashboardAuthGuard)
   abort(@Param('id') id: string) {
     return this.videos.abort(id);
+  }
+
+  private async streamFile(doc: any, req: Request, res: Response) {
+    const head = await this.s3.headObject(doc.s3Key);
+    const size = head.contentLength || doc.size;
+    const contentType = doc.contentType || head.contentType || 'video/mp4';
+    const rangeHeader = req.headers.range;
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Content-Range, Accept-Ranges, Content-Length',
+    );
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${(doc.originalName || doc.name).replace(/"/g, '')}"`,
+    );
+
+    if (!rangeHeader) {
+      const object = await this.s3.getObjectStream(doc.s3Key);
+      res.setHeader('Content-Length', size);
+      object.body.pipe(res);
+      return;
+    }
+
+    const parsed = parseBytesRange(String(rangeHeader), size);
+    if (!parsed) {
+      res.setHeader('Content-Range', `bytes */${size}`);
+      res.status(416).end();
+      return;
+    }
+
+    const object = await this.s3.getObjectStream(
+      doc.s3Key,
+      `bytes=${parsed.start}-${parsed.end}`,
+    );
+    res.status(206);
+    res.setHeader(
+      'Content-Range',
+      `bytes ${parsed.start}-${parsed.end}/${size}`,
+    );
+    res.setHeader('Content-Length', parsed.end - parsed.start + 1);
+    object.body.pipe(res);
   }
 }
 

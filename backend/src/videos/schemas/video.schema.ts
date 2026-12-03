@@ -54,6 +54,9 @@ export class VideoRecord {
 
   @Prop({ default: 'ml-chunked' })
   source: string;
+
+  @Prop({ unique: true, sparse: true })
+  playToken?: string;
 }
 
 export const VideoRecordSchema = SchemaFactory.createForClass(VideoRecord);
