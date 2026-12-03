@@ -1,0 +1,13 @@
+﻿Step,Action,Typical_command,Success_check,Risk,Rollback
+1,On Google dump all databases used by the app,mongodump --uri=mongodb://... --out /tmp/mongo-dump,Dump folder not empty; metadata.json per collection,Wrong DB name = empty dump,Google Mongo untouched
+2,Copy dump to new VM over SSH,scp -r /tmp/mongo-dump ubuntu@NEW:/tmp/mongo-dump,Checksum match,Incomplete copy,Re-copy
+3,Restore into Docker Mongo (container is testdashboard-mongo-1 not mongo),docker exec -i testdashboard-mongo-1 mongorestore --drop -d seaweed /dump,show collections; counts match Google,--drop wipes TARGET db only never Google,Restore again from dump
+4,Write mapping CSV old image path to new s3 key,Migration script writes migration_map.csv,Row count = files processed,Path mismatch public vs uploads,Re-run script. Keep original path until update
+5,Update documents: set s3Key s3Bucket url; keep oldPath,Custom update script,Sample 20 IDs: oldPath and s3Key present; file opens,Wrong bucket prefix,Revert field from oldPath
+6,Recreate indexes from Google getIndexes,db.collection.getIndexes() then createIndexes,Dashboard list is fast enough,Missing unique index = duplicate users,Rebuild indexes
+7,After freeze: dump delta or full dump again then restore once more before DNS,Repeat 1-3,Records created since first dump exist on new Mongo,Writes during copy lost without freeze,Delay cutover and repeat delta
+
+Check_on_new_server,docker exec -it testdashboard-mongo-1 mongosh seaweed,,,,
+,show collections,,,,
+,db.imagerecords.countDocuments(),,,,
+,db.imagerecords.find().limit(3).pretty(),,,,

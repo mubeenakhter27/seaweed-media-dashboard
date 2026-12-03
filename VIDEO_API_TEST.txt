@@ -1,0 +1,101 @@
+Chunked video API — how YOU test it, then what to give ML
+=========================================================
+
+Rebuild on the dashboard VM (ports 80/443 only):
+
+  cd ~/path/to/seaweedS3
+  docker compose up -d --build
+
+BASE_URL is the public host, e.g. http://YOUR_PUBLIC_IP  (or https://...)
+Leave ML_API_TOKEN empty in .env while you test. Add a token later.
+
+
+A) Fast proof (25MB dummy file, no real video needed)
+-----------------------------------------------------
+  chmod +x scripts/test-video-upload.sh
+  BASE_URL=http://127.0.0.1 ./scripts/test-video-upload.sh
+
+If you SSH on the same VM, 127.0.0.1:80 is Nginx.
+If you test from your laptop:
+
+  BASE_URL=http://PUBLIC_IP ./scripts/test-video-upload.sh
+
+Success looks like:
+  status=ready
+  playUrl=/api/videos/<id>/file
+  uploaded=... downloaded=... (same number)
+  OK.
+
+Then open the dashboard in a browser. The video card appears.
+A dummy .bin will not "play" as video (random bytes). Size match is the proof
+that SeaweedFS stored it. For real playback, use step B.
+
+
+B) Real MP4 (what you want before calling ML)
+---------------------------------------------
+Copy any small/medium .mp4 onto the VM, then:
+
+  BASE_URL=http://127.0.0.1 FILE=/path/to/clip.mp4 ./scripts/test-video-upload.sh
+
+Open the dashboard → Videos in bucket → press play.
+You can also:
+
+  curl -sS http://127.0.0.1/api/videos
+  curl -I http://127.0.0.1/api/videos/<id>/file
+  # Expect 200 and Content-Type: video/mp4
+  curl -I -H 'Range: bytes=0-1023' http://127.0.0.1/api/videos/<id>/file
+  # Expect 206 Partial Content
+
+
+C) Manual curl (same 3 steps ML will implement)
+-----------------------------------------------
+1) Init (creates Mongo row + starts S3 multipart on SeaweedFS)
+
+  curl -sS -H 'Content-Type: application/json' -d '{
+    "name": "self-test",
+    "mlJobId": "job-1",
+    "originalName": "clip.mp4",
+    "contentType": "video/mp4",
+    "size": 123456
+  }' http://127.0.0.1/api/videos/uploads
+
+  Save the "id" from JSON. "playUrl" is null until complete.
+  "partSize" is 10485760 (10MB). Split the file that large.
+
+2) Upload each part as RAW BYTES (not JSON, not base64)
+
+  curl -sS -X PUT \
+    -H 'Content-Type: application/octet-stream' \
+    --data-binary @part.00 \
+    'http://127.0.0.1/api/videos/uploads/THE_ID/parts?partNumber=1'
+
+  Repeat partNumber=2,3,...  If a part fails, retry THAT part only.
+
+3) Complete (assembles object in the private bucket)
+
+  curl -sS -X POST http://127.0.0.1/api/videos/uploads/THE_ID/complete
+
+  Response includes playUrl: "/api/videos/THE_ID/file"
+  Store id, name, time, playUrl, s3Key in your own notes; Mongo already has them.
+
+Other:
+  GET    /api/videos
+  GET    /api/videos/:id
+  GET    /api/videos/:id/file     (browser <video src>)
+  DELETE /api/videos/:id          (abort or delete)
+
+
+After you confirm playback
+--------------------------
+1. Set ML_API_TOKEN in .env to a long random string
+2. docker compose up -d --build
+3. ML must send:
+     Authorization: Bearer THE_TOKEN
+   or header X-ML-Token: THE_TOKEN
+4. Give ML this contract only:
+
+   POST /api/videos/uploads
+   PUT  /api/videos/uploads/:id/parts?partNumber=N   (raw bytes, ~10MB)
+   POST /api/videos/uploads/:id/complete
+
+   They never get SeaweedFS keys. The public link is playUrl on your host.

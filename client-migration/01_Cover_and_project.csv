@@ -1,0 +1,28 @@
+﻿Item,Value_FILL_THIS,Notes
+How to use,Yellow/blue in Excel if you reformat; here fill the Value column,Present this folder to the client
+Project name,Dashboard migration — Google Cloud to own server,Change if needed
+Client,,Official company name
+Prepared by,,Your name / company
+Prepared date,2026-12-02,
+Target go-live date,,Low-traffic window
+Google Cloud VM name or IP,,Old production
+Old public domain,,e.g. app.client.com
+New public server,10.10.30.100 — ports 80 and 443 only,Dashboard VM
+New object storage,SeaweedFS S3 http://10.10.30.101:8333 internal only,Not public
+New bucket name,mubeen-images,Confirm before copy
+New S3 folder prefix,mubeen-test,Use a production prefix e.g. uploads/ if agreed
+Old image folder on Google VM,,e.g. /var/www/app/uploads
+Old MongoDB database name,,
+Old Mongo collection for files,,
+Field that stores file path today,,"e.g. image, imageUrl, path, filename"
+Estimated image count,,After inventory
+Estimated image size GB,,After inventory
+Acceptable downtime,1-2 hours recommended (night/weekend),Near-zero possible with freeze + delta
+Rollback window,Keep Google VM 7 days after cutover,Do not destroy Google until sign-off
+
+Decision we ask the client to approve,,
+1,Keep Google Cloud live until the new server is proven,
+2,Copy all MongoDB data and all disk images; delete nothing on Google during copy,
+3,Store images on SeaweedFS private bucket; public site never talks to the bucket VM,
+4,"After test, point the domain to the new server (80/443)",
+5,"Keep Google as backup 7 days, then decommission with written sign-off",

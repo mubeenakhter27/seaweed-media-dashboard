@@ -1,0 +1,10 @@
+﻿Step,Where,Action,Example_command,Success_check,If_it_fails
+1,Google VM,"Confirm the real upload directory (nginx root, Next.js public, or custom uploads folder)",find / -iname '*upload*' 2>/dev/null | head,Folder exists; file count matches inventory,Ask old developer for multer dest or next public folder
+2,Google VM,Make a copy so the live app is not disturbed,sudo tar -czf /tmp/uploads.tgz -C /PATH uploads,Archive size similar to du -sh of folder,Retry. Never delete originals
+3,Google to new VM,Copy archive over SSH,scp uploads.tgz ubuntu@10.10.30.100:/tmp/,Checksum matches both sides,Resume with rsync -avP
+4,New dashboard VM,Unpack to staging folder — not into the app container,mkdir -p /data/migrate/uploads && tar -xzf /tmp/uploads.tgz -C /data/migrate/,find | wc -l matches Google count,Re-copy. Do not sync incomplete tree into bucket
+5,New VM to SeaweedFS,Upload tree into bucket prefix. Path-style S3 custom endpoint,aws --endpoint-url http://10.10.30.101:8333 s3 sync /data/migrate/uploads s3://BUCKET/migrated/,Object count; spot-download 10 random files,"Check keys, endpoint, disk on SeaweedFS VM"
+6,New API and Mongo,Each old file becomes or updates a Mongo document with s3Key contentType size,One-off migration script — not the public UI,Mongo count vs file count; thumbnails load,Keep mapping CSV old path to new key for retries
+7,User browser,Dashboard requests /api/images/:id/file. NestJS streams from SeaweedFS. Bucket not on 80/443,Open public URL after DNS,Images visible no 403/404 on sample IDs,Rollback DNS to Google. Files still on Google disk
+
+RULE,Do not download images one-by-one from the old website,Copy the server folder,Do not make SeaweedFS VM public,After go-live new uploads go only to the bucket,Google disk is backup until sign-off

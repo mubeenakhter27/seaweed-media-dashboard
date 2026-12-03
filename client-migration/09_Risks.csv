@@ -1,0 +1,9 @@
+﻿Risk,Likelihood,Impact,What_it_looks_like,Mitigation,Owner_FILL
+Wrong upload folder copied,Medium,High,Dashboard missing many pictures,Inventory first; compare file counts; keep oldPath; Google stays up,
+Writes during copy are lost,Medium,High,Users uploaded on Google after dump; new site missing those rows/files,Freeze or read-only plus delta copy before DNS,
+Mongo path field is not the one we think,High,High,Files in bucket but UI still 404,Review 07_Path_Mapping with sample real documents before bulk update,
+SeaweedFS disk full or keys lack permission,Low,High,s3 sync fails mid-way,DevOps capacity check; test upload already succeeded; sync is restartable,
+Someone tries to expose the bucket VM publicly,Low,Medium,Port 8333 opened by mistake,API proxy only. Never publish 8333. Only 80 and 443 on dashboard VM,
+DNS or TLS issues at cutover,Medium,Medium,Browser warning or old IP cached,Lower TTL 24h before; real cert ready; keep Google for rollback,
+Next.js features not yet in NestJS app,Medium,High,Missing pages after cutover,Feature gap list before go-live; migrate in waves if needed (images first),
+Deleting Google too early,Low,Critical,No rollback,7-day warranty; written sign-off; snapshot before stop,

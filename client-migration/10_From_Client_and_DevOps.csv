@@ -1,0 +1,12 @@
+﻿Number,Request,Who,Status_FILL
+1,SSH or screen-share to Google VM with sudo to read upload folder and Mongo,Client / old vendor,Not started
+2,Exact image folder path(s) if known,Old vendor,Not started
+3,Mongo connection string or permission to run mongodump,Old vendor,Not started
+4,List of features that must work on day 1 vs can wait,Client,Not started
+5,Go-live date and acceptable freeze window,Client,Not started
+6,Who announces downtime to end users,Client,Not started
+7,Domain DNS access to change A record,Client / DevOps,Not started
+8,Real TLS certificate or approval to use HTTP 80 first,DevOps / Client,Not started
+9,SeaweedFS access key secret bucket name production prefix,DevOps,Not started
+10,Confirm SeaweedFS has enough disk for all Google images plus growth,DevOps,Not started
+11,Written approval that Google is kept 7 days after cutover,Client,Not started

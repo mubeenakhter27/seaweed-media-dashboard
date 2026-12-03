@@ -1,0 +1,8 @@
+﻿Layer,Today_Google_Cloud,After_move_own_server,What_we_copy,What_we_change
+Public access,Users open the domain to the Google VM,Same domain to new VM 10.10.30.100 on 80 and 443 only,DNS record at the end,A record points to new IP
+Frontend,React with Next.js on Google,React dashboard on new VM behind nginx,Screens branding user flows,No extra public ports
+Backend,Next.js API on Google,NestJS API in Docker on new VM (internal),Business rules APIs auth if any,Upload writes to SeaweedFS not local disk
+Database,MongoDB on Google — documents include file paths,MongoDB in Docker on new VM — not public,Full mongodump of all collections,Image path fields updated to bucket key / API URL
+Images / files,Saved on nginx or backend folder on Google disk,Saved in SeaweedFS S3 bucket 10.10.30.101:8333,Every file under the upload folder (rsync or tar),Dashboard loads files via API; bucket stays private
+Secrets / config,Env on Google,.env on new VM: S3 endpoint bucket keys region prefix Mongo URI,List of env key names (not secrets in this file),New S3 keys from DevOps
+Security,Google firewall as today,Only 80 and 443 public. Mongo 27017 and S3 8333 internal,TLS certificate,Replace self-signed 443 with real cert before go-live

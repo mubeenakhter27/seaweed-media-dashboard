@@ -1,0 +1,20 @@
+﻿SECTION,Folder_or_database,Collection_or_subfolder,Count,Size,Oldest_or_field,Newest_or_notes,Who_measured
+EXAMPLE_images_DELETE_AFTER,/var/www/app/uploads,,12500,48.5 GB,2022-03-01,2026-12-01,example only
+IMAGES,,,,,,,
+IMAGES,,,,,,,
+IMAGES,,,,,,,
+EXAMPLE_mongo_DELETE_AFTER,appdb,users,3200,25 MB,avatar field,example only,
+MONGO,,,,,,,
+MONGO,,,,,,,
+MONGO,,,,,,,
+MONGO,,,,,,,
+MONGO,,,,,,,
+TOTALS,Fill then sum Count and Size in Excel,,,,,,
+
+Commands_on_Google_VM,Command,,,,,,
+Find heavy folders,sudo du -sh /var/www /home /opt 2>/dev/null | sort -h,,,,,,
+Count files,find /PATH/TO/UPLOADS -type f | wc -l,,,,,,
+Folder size,du -sh /PATH/TO/UPLOADS,,,,,,
+Mongo collections,mongosh DBNAME --eval 'db.getCollectionNames()',,,,,,
+Count collection,mongosh DBNAME --eval 'db.COLLECTION.countDocuments()',,,,,,
+Dump later,mongodump --out /tmp/mongo-backup,,,,,,

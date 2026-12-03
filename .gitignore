@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+certs/*.pem
+certs/*.key
+certs/*.crt
+*.log
+.DS_Store
+frontend/dist/
+backend/dist/

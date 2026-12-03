@@ -1,0 +1,2 @@
+# Place real TLS files here as fullchain.pem and privkey.pem
+# If missing, nginx generates a self-signed cert on first start.

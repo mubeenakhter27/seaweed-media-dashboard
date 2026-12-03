@@ -1,0 +1,131 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { Request, Response } from 'express';
+import { VideosService } from './videos.service';
+import { InitVideoDto } from './dto/init-video.dto';
+import { MlTokenGuard } from './ml-token.guard';
+import { S3StorageService } from '../s3/s3.service';
+
+@Controller('videos')
+export class VideosController {
+  constructor(
+    private readonly videos: VideosService,
+    private readonly s3: S3StorageService,
+  ) {}
+
+  @Get()
+  list() {
+    return this.videos.list();
+  }
+
+  @Get(':id/file')
+  async file(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
+    const doc = await this.videos.getReadyFile(id);
+    const head = await this.s3.headObject(doc.s3Key);
+    const size = head.contentLength || doc.size;
+    const contentType = doc.contentType || head.contentType || 'video/mp4';
+    const rangeHeader = req.headers.range;
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${(doc.originalName || doc.name).replace(/"/g, '')}"`,
+    );
+
+    if (!rangeHeader) {
+      const object = await this.s3.getObjectStream(doc.s3Key);
+      res.setHeader('Content-Length', size);
+      object.body.pipe(res);
+      return;
+    }
+
+    const parsed = parseBytesRange(String(rangeHeader), size);
+    if (!parsed) {
+      res.setHeader('Content-Range', `bytes */${size}`);
+      res.status(416).end();
+      return;
+    }
+
+    const object = await this.s3.getObjectStream(
+      doc.s3Key,
+      `bytes=${parsed.start}-${parsed.end}`,
+    );
+    res.status(206);
+    res.setHeader(
+      'Content-Range',
+      `bytes ${parsed.start}-${parsed.end}/${size}`,
+    );
+    res.setHeader('Content-Length', parsed.end - parsed.start + 1);
+    object.body.pipe(res);
+  }
+
+  @Get(':id')
+  get(@Param('id') id: string) {
+    return this.videos.get(id);
+  }
+
+  @Post('uploads')
+  @UseGuards(MlTokenGuard)
+  init(@Body() dto: InitVideoDto) {
+    return this.videos.init(dto);
+  }
+
+  @Put('uploads/:id/parts')
+  @UseGuards(MlTokenGuard)
+  uploadPart(
+    @Param('id') id: string,
+    @Query('partNumber') partNumber: string,
+    @Req() req: Request,
+  ) {
+    const body = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(req.body || []);
+    return this.videos.uploadPart(id, Number(partNumber), body);
+  }
+
+  @Post('uploads/:id/complete')
+  @UseGuards(MlTokenGuard)
+  complete(@Param('id') id: string) {
+    return this.videos.complete(id);
+  }
+
+  @Delete(':id')
+  abort(@Param('id') id: string) {
+    return this.videos.abort(id);
+  }
+}
+
+function parseBytesRange(header: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) {
+    return null;
+  }
+  let start = match[1] === '' ? NaN : Number(match[1]);
+  let end = match[2] === '' ? NaN : Number(match[2]);
+  if (Number.isNaN(start) && Number.isNaN(end)) {
+    return null;
+  }
+  if (Number.isNaN(start)) {
+    start = Math.max(size - end, 0);
+    end = size - 1;
+  } else if (Number.isNaN(end)) {
+    end = size - 1;
+  }
+  if (start > end || start >= size) {
+    return null;
+  }
+  end = Math.min(end, size - 1);
+  return { start, end };
+}

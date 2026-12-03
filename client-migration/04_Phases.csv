@@ -1,0 +1,13 @@
+﻿Phase,What_happens,Owner_FILL,Duration_days_estimate,Start_date_FILL,End_date_FILL,Google_still_live,Client_sees_downtime
+0. Approve plan,"Client signs off architecture, downtime window, Google backup 7 days after cutover",,1,,,Yes,No
+1. Inventory,"On Google VM measure image folders, Mongo collections, counts, sizes. Fill 03_Inventory",,1,,,Yes,No
+2. New stack ready,Own server already has NestJS + React + Mongo + SeaweedFS (one test image already worked),,1,,,Yes,No
+3. Copy MongoDB,"mongodump on Google, copy dump to new VM, mongorestore into Docker Mongo. Do not drop Google data",,1,,,Yes,No
+4. Copy image files,rsync or tar the upload folder from Google to a staging disk on the new VM,,2,,,Yes,No
+5. Load images into bucket,aws s3 sync staging folder to s3://bucket/prefix/ using endpoint http://10.10.30.101:8333,,2,,,Yes,No
+6. Map old paths to new keys,Script: for each Mongo document replace disk path with s3Key and keep oldPath for safety,,2,,,Yes,No
+7. Staging test,Open new dashboard on IP. Spot-check records and random images. Compare counts vs inventory,,2,,,Yes,No
+8. Freeze and delta,Google app read-only or short freeze. Copy only files/docs created since first copy,,1,,,Read-only,Optional short freeze
+9. DNS cutover,Point domain to 10.10.30.100. Confirm 80/443. Keep Google running without public traffic,,1,,,Standby,Minutes of DNS (near-zero if TTL lowered)
+10. Warranty then decommission,7 days monitoring. Snapshot Google and stop only after written client sign-off,,7,,,Backup only,No
+TOTAL_estimated_days,Sum Duration_days_estimate in Excel,,21,,,,

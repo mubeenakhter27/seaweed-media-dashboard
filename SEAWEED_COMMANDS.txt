@@ -1,0 +1,69 @@
+SeaweedFS S3 — useful commands (from the public dashboard VM)
+==============================================================
+
+Layout
+------
+This VM (public 80/443):  10.10.30.100
+SeaweedFS S3 (internal):  http://10.10.30.101:8333
+Filer :8888 is closed. Use S3 only.
+
+Always set the endpoint (never use default AWS):
+
+  export AWS_ENDPOINT=http://10.10.30.101:8333
+  export BUCKET=mubeen-images
+
+
+Install AWS CLI v2 (Ubuntu has no apt package "awscli")
+-------------------------------------------------------
+  sudo apt update
+  sudo apt install -y unzip curl
+  cd /tmp
+  curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+  unzip -q awscliv2.zip
+  sudo ./aws/install
+  aws --version
+
+  aws configure
+    Access Key ID:     (from DevOps / .env S3_ACCESS_KEY)
+    Secret Access Key: (from DevOps / .env S3_SECRET_KEY)
+    Region:            us-east-1
+    Output:            json
+
+
+Check connectivity
+------------------
+  curl -sv --connect-timeout 5 http://10.10.30.101:8333/ 2>&1 | head
+  # 403 Forbidden on GET / is OK — S3 is up, anonymous access denied
+
+
+List / create buckets
+---------------------
+  aws --endpoint-url "$AWS_ENDPOINT" s3 ls
+
+  # empty output = this key sees no buckets
+  aws --endpoint-url "$AWS_ENDPOINT" s3 mb s3://$BUCKET
+  aws --endpoint-url "$AWS_ENDPOINT" s3 ls
+
+
+Upload / list / download
+------------------------
+  aws --endpoint-url "$AWS_ENDPOINT" s3 cp /path/to/photo.jpg s3://$BUCKET/mubeen-test/photo.jpg
+  aws --endpoint-url "$AWS_ENDPOINT" s3 ls s3://$BUCKET/
+  aws --endpoint-url "$AWS_ENDPOINT" s3 ls s3://$BUCKET/mubeen-test/
+  aws --endpoint-url "$AWS_ENDPOINT" s3 cp s3://$BUCKET/mubeen-test/photo.jpg /tmp/photo.jpg
+
+
+Delete (careful)
+----------------
+  aws --endpoint-url "$AWS_ENDPOINT" s3 rm s3://$BUCKET/mubeen-test/photo.jpg
+
+
+App env (same values as above)
+------------------------------
+  S3_ENDPOINT=http://10.10.30.101:8333
+  S3_BUCKET=mubeen-images
+  S3_ACCESS_KEY=...
+  S3_SECRET_KEY=...
+  S3_REGION=us-east-1
+  S3_FORCE_PATH_STYLE=true
+  S3_PREFIX=mubeen-test

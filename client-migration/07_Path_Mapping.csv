@@ -1,0 +1,12 @@
+﻿Purpose,Typical_old_field_FILL_if_different,New_field,Example_old_value,Example_new_value
+Record id,_id,_id unchanged,ObjectId(...),same
+Display name,name / title,name,photo 12,photo 12
+Extra text,description / data,data,any notes,any notes
+Original filename,filename / originalname,originalName,cat.jpg,cat.jpg
+Where the bytes live,path / image / url,s3Key,/var/www/app/uploads/cat.jpg,migrated/cat.jpg
+Bucket,(none — disk),s3Bucket,,mubeen-images
+Public way to view,https://old-domain/uploads/cat.jpg,url via API,/uploads/cat.jpg,/api/images/<id>/file
+Safety copy of old path,same as path,oldPath we add,/uploads/cat.jpg,/uploads/cat.jpg
+How it was created,(none),source,,migrated or upload or base64
+
+CLIENT_SUMMARY,User names emails orders and other Mongo data stay as they are,Only the pointer to the picture changes,From a folder on Google disk to an object in the SeaweedFS bucket,Users do not need new accounts

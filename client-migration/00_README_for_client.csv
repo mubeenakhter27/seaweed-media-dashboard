@@ -1,0 +1,9 @@
+﻿Topic,Explanation
+What this pack is,Plan to move the client dashboard from Google Cloud to the client-owned server
+Old world,Next.js + React + MongoDB on Google. Images saved on the nginx/backend disk folder. No object bucket.
+New world,NestJS + React + MongoDB on own VM (80/443 only). Images in SeaweedFS bucket on a private VM. Public site loads images through the API.
+How data moves,1) Count files and Mongo on Google. 2) mongodump. 3) Copy image folder. 4) aws s3 sync into bucket. 5) Rewrite Mongo path fields. 6) Test. 7) Freeze leftover changes. 8) Point DNS. 9) Keep Google 7 days.
+What does NOT change for end users,Same domain after cutover. Same accounts. Pictures still open in the dashboard. They do not log into SeaweedFS.
+What the client must not do,Do not delete the Google VM until sign-off. Do not open SeaweedFS ports to the internet. Do not copy images by clicking the old website one by one.
+Files in this folder,"01 cover, 02 current vs new, 03 inventory, 04 phases, 05 images, 06 mongo, 07 path mapping, 08 cutover, 09 risks, 10 requests"
+How to present,Upload this folder to Google Drive. Open each CSV with File > Import. Or Excel: Data > From Text/CSV. Fill columns marked FILL.
