@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
+import { AuthModule } from './auth/auth.module';
 import { ImagesModule } from './images/images.module';
 import { VideosModule } from './videos/videos.module';
 import { HealthController } from './health.controller';
@@ -14,6 +15,7 @@ import { HealthController } from './health.controller';
         uri: config.get<string>('MONGODB_URI') || 'mongodb://mongo:27017/seaweed',
       }),
     }),
+    AuthModule,
     ImagesModule,
     VideosModule,
   ],

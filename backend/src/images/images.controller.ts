@@ -9,6 +9,7 @@ import {
   Post,
   Res,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -16,11 +17,13 @@ import { memoryStorage } from 'multer';
 import { Response } from 'express';
 import { ImagesService } from './images.service';
 import { CreateBase64Dto } from './dto/create-base64.dto';
+import { DashboardAuthGuard } from '../auth/dashboard-auth.guard';
 
 const maxBytes = () =>
   Number(process.env.MAX_FILE_SIZE_MB || 20) * 1024 * 1024;
 
 @Controller('images')
+@UseGuards(DashboardAuthGuard)
 export class ImagesController {
   constructor(private readonly images: ImagesService) {}
 

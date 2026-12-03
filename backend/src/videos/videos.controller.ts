@@ -15,6 +15,7 @@ import { Request, Response } from 'express';
 import { VideosService } from './videos.service';
 import { InitVideoDto } from './dto/init-video.dto';
 import { MlTokenGuard } from './ml-token.guard';
+import { DashboardAuthGuard } from '../auth/dashboard-auth.guard';
 import { S3StorageService } from '../s3/s3.service';
 
 @Controller('videos')
@@ -25,11 +26,13 @@ export class VideosController {
   ) {}
 
   @Get()
+  @UseGuards(DashboardAuthGuard)
   list() {
     return this.videos.list();
   }
 
   @Get(':id/file')
+  @UseGuards(DashboardAuthGuard)
   async file(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
     const doc = await this.videos.getReadyFile(id);
     const head = await this.s3.headObject(doc.s3Key);
@@ -72,6 +75,7 @@ export class VideosController {
   }
 
   @Get(':id')
+  @UseGuards(DashboardAuthGuard)
   get(@Param('id') id: string) {
     return this.videos.get(id);
   }
@@ -102,6 +106,7 @@ export class VideosController {
   }
 
   @Delete(':id')
+  @UseGuards(DashboardAuthGuard)
   abort(@Param('id') id: string) {
     return this.videos.abort(id);
   }

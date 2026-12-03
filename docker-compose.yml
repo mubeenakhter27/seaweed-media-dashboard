@@ -28,16 +28,22 @@ services:
     networks:
       - app
 
-  nginx:
+  # Public edge: 80/443. When DOMAIN is set, Caddy requests a Let's Encrypt cert.
+  caddy:
     build:
       context: .
-      dockerfile: nginx/Dockerfile
+      dockerfile: caddy/Dockerfile
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
     volumes:
-      - ./certs:/etc/nginx/certs
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
       - backend
     networks:
@@ -45,6 +51,8 @@ services:
 
 volumes:
   mongo_data:
+  caddy_data:
+  caddy_config:
 
 networks:
   app:

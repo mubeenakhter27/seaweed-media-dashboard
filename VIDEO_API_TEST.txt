@@ -7,13 +7,14 @@ Rebuild on the dashboard VM (ports 80/443 only):
   docker compose up -d --build
 
 BASE_URL is the public host, e.g. http://YOUR_PUBLIC_IP  (or https://...)
-Leave ML_API_TOKEN empty in .env while you test. Add a token later.
+ML uploads now require the token in secrets/login-credentials.txt
+Dashboard browser login is separate (username/password in that same file).
 
 
 A) Fast proof (25MB dummy file, no real video needed)
 -----------------------------------------------------
   chmod +x scripts/test-video-upload.sh
-  BASE_URL=http://127.0.0.1 ./scripts/test-video-upload.sh
+  TOKEN='(from secrets/login-credentials.txt)' BASE_URL=http://127.0.0.1 ./scripts/test-video-upload.sh
 
 If you SSH on the same VM, 127.0.0.1:80 is Nginx.
 If you test from your laptop:

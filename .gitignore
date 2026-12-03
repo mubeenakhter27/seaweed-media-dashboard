@@ -8,3 +8,5 @@ certs/*.crt
 .DS_Store
 frontend/dist/
 backend/dist/
+secrets/
+secrets/login-credentials.txt

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-async function api(path, options) {
-  const res = await fetch(path, options);
+async function api(path, options = {}) {
+  const res = await fetch(path, { credentials: 'include', ...options });
   const text = await res.text();
   let body = null;
   try {
@@ -12,12 +12,18 @@ async function api(path, options) {
   if (!res.ok) {
     const message =
       (body && (body.message || body.error)) || res.statusText || 'Request failed';
-    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+    const err = new Error(Array.isArray(message) ? message.join(', ') : message);
+    err.status = res.status;
+    throw err;
   }
   return body;
 }
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [images, setImages] = useState([]);
   const [videos, setVideos] = useState([]);
   const [name, setName] = useState('');
@@ -37,8 +43,44 @@ export default function App() {
   }
 
   useEffect(() => {
-    load().catch((err) => setError(err.message));
+    api('/api/auth/me')
+      .then((me) => {
+        setUser(me.username);
+        return load();
+      })
+      .catch((err) => {
+        if (err.status !== 401) setError(err.message);
+        setUser(null);
+      })
+      .finally(() => setAuthReady(true));
   }, []);
+
+  async function onLogin(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const me = await api('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      setUser(me.username);
+      setPassword('');
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function onLogout() {
+    await api('/api/auth/logout', { method: 'POST' });
+    setUser(null);
+    setImages([]);
+    setVideos([]);
+  }
 
   async function onUpload(e) {
     e.preventDefault();
@@ -78,13 +120,55 @@ export default function App() {
     await load();
   }
 
+  if (!authReady) {
+    return (
+      <div className="page">
+        <p className="empty">Loading...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="page login-page">
+        <form className="card login-card" onSubmit={onLogin}>
+          <h1>Dashboard login</h1>
+          <p className="empty">Use the username and password from secrets/login-credentials.txt</p>
+          <label>Username</label>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
+          <label>Password</label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+          />
+          <div className="row">
+            <button type="submit" disabled={loading}>
+              {loading ? 'Signing in...' : 'Sign in'}
+            </button>
+          </div>
+          {error ? <div className="status error">{error}</div> : null}
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="page">
       <header className="header">
-        <h1>Seaweed image dashboard</h1>
-        <p>
-          Public on 80/443. Images go to the internal SeaweedFS bucket. Metadata is stored in MongoDB.
-        </p>
+        <div>
+          <h1>Seaweed image dashboard</h1>
+          <p>
+            Public on 80/443. Images go to the internal SeaweedFS bucket. Metadata is stored in MongoDB.
+          </p>
+        </div>
+        <div className="row">
+          <span className="empty">Signed in as {user}</span>
+          <button type="button" className="secondary" onClick={onLogout}>
+            Log out
+          </button>
+        </div>
       </header>
 
       <div className="grid">
@@ -110,15 +194,14 @@ export default function App() {
 
         <div className="card">
           <h2>Postman / API tester (base64)</h2>
-          <p className="empty">POST /api/images/base64</p>
+          <p className="empty">POST /api/images/base64 (after dashboard login cookie, or use the UI)</p>
           <pre className="code">{`{
   "name": "from-postman",
   "data": "any extra text",
   "imageBase64": "data:image/jpeg;base64,/9j/4AAQ..."
 }`}</pre>
           <p className="empty">
-            You can also send raw base64 without the data: prefix. The API converts it to a file and
-            stores it in the same bucket. It then appears in the gallery below.
+            ML video uploads use Bearer ML_API_TOKEN, not this login. See secrets/login-credentials.txt
           </p>
         </div>
       </div>
