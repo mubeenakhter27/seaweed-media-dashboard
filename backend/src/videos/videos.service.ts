@@ -1,10 +1,11 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { isValidObjectId, Model } from 'mongoose';
 import { randomBytes, randomUUID } from 'crypto';
 import { S3StorageService } from '../s3/s3.service';
 import { VideoRecord, VideoDocument } from './schemas/video.schema';
@@ -12,6 +13,8 @@ import { InitVideoDto } from './dto/init-video.dto';
 
 @Injectable()
 export class VideosService {
+  private readonly logger = new Logger(VideosService.name);
+
   constructor(
     @InjectModel(VideoRecord.name)
     private readonly videoModel: Model<VideoDocument>,
@@ -32,6 +35,9 @@ export class VideosService {
   }
 
   async get(id: string) {
+    if (!isValidObjectId(id)) {
+      throw new NotFoundException('Video not found');
+    }
     const doc = await this.videoModel.findById(id).lean();
     if (!doc) {
       throw new NotFoundException('Video not found');
@@ -47,10 +53,12 @@ export class VideosService {
       '',
     );
     const safeName = originalName.replace(/[^\w.\-]+/g, '_');
-    const job = (dto.mlJobId || 'job').replace(/[^\w.\-]+/g, '_');
+    const job = safeJobPath(dto.mlJobId || 'job');
     const key = `${prefix}/${job}/${randomUUID()}-${safeName}`;
 
+    this.logger.log(`INIT start key=${key}`);
     const multipart = await this.s3.createMultipart({ key, contentType });
+    this.logger.log(`INIT multipart ok key=${key}`);
     const doc = await this.videoModel.create({
       name: dto.name.trim(),
       mlJobId: dto.mlJobId || '',
@@ -180,6 +188,9 @@ export class VideosService {
   }
 
   private async requireUploading(id: string) {
+    if (!isValidObjectId(id)) {
+      throw new NotFoundException('Video not found');
+    }
     const doc = await this.videoModel.findById(id);
     if (!doc) {
       throw new NotFoundException('Video not found');
@@ -235,4 +246,13 @@ export class VideosService {
     }
     return '';
   }
+}
+
+/** Keep store/camera folders. Strip "..", empty, and unsafe characters per segment. */
+function safeJobPath(mlJobId: string) {
+  const parts = mlJobId
+    .split('/')
+    .map((seg) => seg.replace(/[^\w.\-]+/g, '_').replace(/^\.+/, ''))
+    .filter((seg) => seg && seg !== '.' && seg !== '..');
+  return parts.join('/') || 'job';
 }

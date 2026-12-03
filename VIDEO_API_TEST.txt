@@ -52,6 +52,9 @@ C) Manual curl (same 3 steps ML will implement)
 -----------------------------------------------
 Init now returns playUrl immediately (even while uploading).
 Do NOT send file size on init (live recording). Size is unknown until complete.
+mlJobId may contain slashes for folders, e.g. "store/camera" -> s3 key ml-videos/store/camera/...
+Live chunks: each part except the last must be >= 5MB (buffer, then PUT). Last part can be smaller.
+INIT waits at most ~60s for SeaweedFS; if it times out, retry INIT (do not hang).
 Other app: send playUrl now; poll GET {playUrl}/meta for { status, size }.
 size is 0 while uploading; real size after complete.
 Until complete, GET playUrl returns 425; after complete it streams the video.

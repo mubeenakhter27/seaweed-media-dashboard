@@ -1,4 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  GatewayTimeoutException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   AbortMultipartUploadCommand,
@@ -11,6 +17,7 @@ import {
   S3Client,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
 
@@ -37,11 +44,25 @@ export class S3StorageService {
       region,
       endpoint,
       forcePathStyle,
+      maxAttempts: 2,
+      requestHandler: new NodeHttpHandler({
+        connectionTimeout: 8_000,
+        requestTimeout: 60_000,
+        socketTimeout: 60_000,
+      }),
       credentials: {
         accessKeyId: this.config.get<string>('S3_ACCESS_KEY') || '',
         secretAccessKey: this.config.get<string>('S3_SECRET_KEY') || '',
       },
     });
+  }
+
+  private async send<T>(command: any): Promise<T> {
+    try {
+      return (await this.client.send(command)) as T;
+    } catch (err: any) {
+      throw mapS3Error(err);
+    }
   }
 
   buildKey(originalName: string) {
@@ -54,7 +75,7 @@ export class S3StorageService {
     body: Buffer;
     contentType: string;
   }) {
-    await this.client.send(
+    await this.send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: params.key,
@@ -66,7 +87,7 @@ export class S3StorageService {
   }
 
   async getObject(key: string) {
-    const res = await this.client.send(
+    const res = await this.send<any>(
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -80,7 +101,7 @@ export class S3StorageService {
   }
 
   async headObject(key: string) {
-    const res = await this.client.send(
+    const res = await this.send<any>(
       new HeadObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -93,7 +114,7 @@ export class S3StorageService {
   }
 
   async getObjectStream(key: string, range?: string) {
-    const res = await this.client.send(
+    const res = await this.send<any>(
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -109,7 +130,7 @@ export class S3StorageService {
   }
 
   async createMultipart(params: { key: string; contentType: string }) {
-    const res = await this.client.send(
+    const res = await this.send<any>(
       new CreateMultipartUploadCommand({
         Bucket: this.bucket,
         Key: params.key,
@@ -128,7 +149,7 @@ export class S3StorageService {
     partNumber: number;
     body: Buffer;
   }) {
-    const res = await this.client.send(
+    const res = await this.send<any>(
       new UploadPartCommand({
         Bucket: this.bucket,
         Key: params.key,
@@ -145,7 +166,7 @@ export class S3StorageService {
     uploadId: string;
     parts: { partNumber: number; etag: string }[];
   }) {
-    await this.client.send(
+    await this.send(
       new CompleteMultipartUploadCommand({
         Bucket: this.bucket,
         Key: params.key,
@@ -164,7 +185,7 @@ export class S3StorageService {
   }
 
   async abortMultipart(params: { key: string; uploadId: string }) {
-    await this.client.send(
+    await this.send(
       new AbortMultipartUploadCommand({
         Bucket: this.bucket,
         Key: params.key,
@@ -174,11 +195,39 @@ export class S3StorageService {
   }
 
   async deleteObject(key: string) {
-    await this.client.send(
+    await this.send(
       new DeleteObjectCommand({
         Bucket: this.bucket,
         Key: key,
       }),
     );
   }
+}
+
+function mapS3Error(err: any): never {
+  const code = String(err?.Code || err?.name || '');
+  const message = String(err?.message || err || 'SeaweedFS request failed');
+  const timedOut =
+    /timeout|timed out|TimeoutError|ECONNRESET|ETIMEDOUT|ECONNREFUSED/i.test(
+      `${code} ${message}`,
+    );
+  if (timedOut) {
+    throw new GatewayTimeoutException(
+      'SeaweedFS timed out. Retry INIT; do not wait indefinitely.',
+    );
+  }
+  if (/NoSuchUpload/i.test(`${code} ${message}`)) {
+    throw new NotFoundException(
+      'Upload session expired on SeaweedFS. Call INIT again and use the new id.',
+    );
+  }
+  if (/EntityTooSmall|EntityTooLarge|InvalidPart/i.test(`${code} ${message}`)) {
+    throw new BadRequestException(
+      `${code || 'S3'}: ${message}. Each part except the last must be at least 5MB — buffer live chunks, then send the small last part on complete.`,
+    );
+  }
+  if (/NoSuchBucket|NoSuchKey|NotFound/i.test(code)) {
+    throw new BadRequestException(`SeaweedFS: ${code} ${message}`);
+  }
+  throw new BadGatewayException(`SeaweedFS: ${code || 'Error'} ${message}`);
 }
