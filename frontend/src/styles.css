@@ -150,6 +150,53 @@ button:disabled {
   margin-top: 28px;
 }
 
+.gallery-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.gallery-head h2 {
+  margin: 0;
+}
+
+.select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.select-all input,
+.thumb-check input {
+  width: auto;
+  accent-color: var(--accent);
+}
+
+.thumb {
+  position: relative;
+}
+
+.thumb.selected {
+  border-color: var(--accent);
+}
+
+.thumb-check {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  background: #0b1218cc;
+  border-radius: 8px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
 .thumbs {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -161,6 +208,7 @@ button:disabled {
   border: 1px solid var(--line);
   border-radius: 14px;
   overflow: hidden;
+  position: relative;
 }
 
 .thumb img,

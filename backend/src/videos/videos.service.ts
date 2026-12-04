@@ -145,7 +145,28 @@ export class VideosService {
     return this.toPublic(doc.toObject());
   }
 
+  async abortMany(ids: string[]) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    const deleted: string[] = [];
+    const failed: { id: string; error: string }[] = [];
+    for (const id of unique) {
+      try {
+        await this.abort(id);
+        deleted.push(id);
+      } catch (err: any) {
+        failed.push({
+          id,
+          error: err?.message || 'Delete failed',
+        });
+      }
+    }
+    return { ok: failed.length === 0, deleted, failed };
+  }
+
   async abort(id: string) {
+    if (!isValidObjectId(id)) {
+      throw new NotFoundException('Video not found');
+    }
     const doc = await this.videoModel.findById(id);
     if (!doc) {
       throw new NotFoundException('Video not found');

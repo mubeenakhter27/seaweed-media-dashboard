@@ -14,6 +14,7 @@ import {
 import { Request, Response } from 'express';
 import { VideosService } from './videos.service';
 import { InitVideoDto } from './dto/init-video.dto';
+import { DeleteVideosDto } from './dto/delete-videos.dto';
 import { MlTokenGuard } from './ml-token.guard';
 import { DashboardAuthGuard } from '../auth/dashboard-auth.guard';
 import { S3StorageService } from '../s3/s3.service';
@@ -66,6 +67,12 @@ export class VideosController {
   @UseGuards(DashboardAuthGuard)
   get(@Param('id') id: string) {
     return this.videos.get(id);
+  }
+
+  @Post('delete-many')
+  @UseGuards(DashboardAuthGuard)
+  deleteMany(@Body() dto: DeleteVideosDto) {
+    return this.videos.abortMany(dto.ids);
   }
 
   @Post('uploads')

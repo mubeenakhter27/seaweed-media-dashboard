@@ -32,6 +32,7 @@ export default function App() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [selectedVideos, setSelectedVideos] = useState([]);
 
   async function load() {
     const [imageList, videoList] = await Promise.all([
@@ -40,6 +41,7 @@ export default function App() {
     ]);
     setImages(imageList);
     setVideos(videoList);
+    setSelectedVideos((prev) => prev.filter((id) => videoList.some((v) => v.id === id)));
   }
 
   useEffect(() => {
@@ -80,6 +82,7 @@ export default function App() {
     setUser(null);
     setImages([]);
     setVideos([]);
+    setSelectedVideos([]);
   }
 
   async function onUpload(e) {
@@ -117,7 +120,48 @@ export default function App() {
   async function removeVideo(id) {
     if (!confirm('Delete this video from the bucket and dashboard?')) return;
     await api(`/api/videos/${id}`, { method: 'DELETE' });
+    setSelectedVideos((prev) => prev.filter((x) => x !== id));
     await load();
+  }
+
+  function toggleVideo(id) {
+    setSelectedVideos((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  }
+
+  function toggleAllVideos() {
+    if (selectedVideos.length === videos.length) {
+      setSelectedVideos([]);
+      return;
+    }
+    setSelectedVideos(videos.map((v) => v.id));
+  }
+
+  async function removeSelectedVideos() {
+    if (!selectedVideos.length) return;
+    if (
+      !confirm(
+        `Delete ${selectedVideos.length} selected video(s) from the bucket and dashboard?`,
+      )
+    ) {
+      return;
+    }
+    setError('');
+    setLoading(true);
+    try {
+      await api('/api/videos/delete-many', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: selectedVideos }),
+      });
+      setSelectedVideos([]);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   if (!authReady) {
@@ -207,13 +251,45 @@ export default function App() {
       </div>
 
       <section className="gallery">
-        <h2>Videos in bucket</h2>
+        <div className="gallery-head">
+          <h2>Videos in bucket</h2>
+          {videos.length > 0 ? (
+            <div className="row" style={{ marginTop: 0 }}>
+              <label className="select-all">
+                <input
+                  type="checkbox"
+                  checked={selectedVideos.length === videos.length}
+                  onChange={toggleAllVideos}
+                />
+                Select all
+              </label>
+              <button
+                type="button"
+                className="danger"
+                disabled={!selectedVideos.length || loading}
+                onClick={removeSelectedVideos}
+              >
+                Delete selected ({selectedVideos.length})
+              </button>
+            </div>
+          ) : null}
+        </div>
         {videos.length === 0 ? (
           <p className="empty">No videos yet. Use the chunked upload API (see VIDEO_API_TEST.txt).</p>
         ) : (
           <div className="thumbs">
             {videos.map((vid) => (
-              <article className="thumb" key={vid.id}>
+              <article
+                className={`thumb ${selectedVideos.includes(vid.id) ? 'selected' : ''}`}
+                key={vid.id}
+              >
+                <label className="thumb-check">
+                  <input
+                    type="checkbox"
+                    checked={selectedVideos.includes(vid.id)}
+                    onChange={() => toggleVideo(vid.id)}
+                  />
+                </label>
                 {vid.status === 'ready' && vid.playUrl ? (
                   <video src={vid.playUrl} controls preload="metadata" />
                 ) : (
