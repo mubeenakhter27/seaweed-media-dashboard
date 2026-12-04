@@ -109,3 +109,23 @@ After you confirm playback
    POST /api/videos/uploads/:id/complete
 
    They never get SeaweedFS keys. The public link is playUrl on your host.
+
+
+Updates (v2)
+------------
+Full interactive API docs: https://YOUR_DOMAIN/api/docs  (OpenAPI JSON: /api/docs/openapi.json)
+
+- Parts may be uploaded IN PARALLEL and retried; the server records them atomically.
+- complete is SAFE TO RETRY: if it already finished, it returns 200 with the ready video.
+  409 = a complete is running right now; wait a few seconds and call again.
+- Uploads with no new part for STALE_UPLOAD_HOURS (default 24h) are aborted and marked
+  "expired". GET playUrl then returns 410 instead of 425.
+- Optional webhook: add "callbackUrl" to INIT. When the video is ready the server POSTs
+    {"event":"video.ready","sentAt":"...","video":{...same fields as GET /api/videos/:id...}}
+  Failed deliveries are retried with backoff (30s, 2m, 10m, 30m, 1h, 2h, 6h).
+  If WEBHOOK_SECRET is set, verify:
+    X-Webhook-Signature == "sha256=" + HMAC_SHA256(WEBHOOK_SECRET, X-Webhook-Timestamp + "." + rawBody)
+- Every response has an X-Request-Id header. Send your own X-Request-Id to correlate logs.
+
+Automated test of all of the above (isolated docker stack, ports 18080/18333):
+  ./scripts/e2e.sh

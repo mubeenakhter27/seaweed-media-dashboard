@@ -1,7 +1,14 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   mongo:
     image: mongo:7
     restart: unless-stopped
+    logging: *logging
     volumes:
       - mongo_data:/data/db
     healthcheck:
@@ -17,11 +24,24 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
+    logging: *logging
     env_file:
       - .env
     environment:
       MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/seaweed}
       PORT: 3000
+    # Stateless (JWT cookies, state in MongoDB), so it scales horizontally.
+    # Caddy load-balances across replicas; background jobs use a MongoDB lock.
+    deploy:
+      replicas: ${BACKEND_REPLICAS:-2}
+    # Let in-flight uploads/streams finish on redeploy.
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       mongo:
         condition: service_healthy
@@ -34,6 +54,7 @@ services:
       context: .
       dockerfile: caddy/Dockerfile
     restart: unless-stopped
+    logging: *logging
     ports:
       - "80:80"
       - "443:443"
@@ -44,7 +65,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     networks:
       - app
 

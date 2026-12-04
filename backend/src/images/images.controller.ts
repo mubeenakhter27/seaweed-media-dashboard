@@ -7,44 +7,67 @@ import {
   Param,
   ParseFilePipe,
   Post,
+  Query,
+  Req,
   Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { memoryStorage } from 'multer';
-import { Response } from 'express';
-import { ImagesService } from './images.service';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiCookieAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { Request, Response } from 'express';
+import { ImagesService, StreamedFile } from './images.service';
 import { CreateBase64Dto } from './dto/create-base64.dto';
 import { DashboardAuthGuard } from '../auth/dashboard-auth.guard';
+import { DeleteManyDto } from '../videos/dto/delete-videos.dto';
+import { ListQueryDto } from '../common/listing';
+import { contentDisposition, etagMatches, pipeStream } from '../common/http';
+import { maxImageBytes } from '../config/env.validation';
 
-const maxBytes = () =>
-  Number(process.env.MAX_FILE_SIZE_MB || 20) * 1024 * 1024;
+const IMMUTABLE = 'private, max-age=31536000, immutable';
 
+@ApiTags('images')
+@ApiCookieAuth('dashboard')
 @Controller('images')
 @UseGuards(DashboardAuthGuard)
 export class ImagesController {
   constructor(private readonly images: ImagesService) {}
 
   @Get()
-  list() {
-    return this.images.list();
+  @ApiOperation({ summary: 'List images (newest first, paginated, filterable)' })
+  list(@Query() query: ListQueryDto) {
+    return this.images.list(query);
   }
 
   @Post('upload')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      storage: memoryStorage(),
-    }),
-  )
+  @ApiOperation({ summary: 'Upload an image (multipart, streamed to SeaweedFS)' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        name: { type: 'string' },
+        data: { type: 'string' },
+      },
+    },
+  })
+  @UseInterceptors(FileInterceptor('file'))
   upload(
     @UploadedFile(
       new ParseFilePipe({
-        validators: [new MaxFileSizeValidator({ maxSize: maxBytes() })],
+        validators: [new MaxFileSizeValidator({ maxSize: maxImageBytes() })],
       }),
     )
-    file: Express.Multer.File,
+    file: StreamedFile,
     @Body('name') name?: string,
     @Body('data') data?: string,
   ) {
@@ -52,19 +75,51 @@ export class ImagesController {
   }
 
   @Post('base64')
+  @ApiOperation({ summary: 'Create an image from a base64 / data URL string' })
   createFromBase64(@Body() dto: CreateBase64Dto) {
     return this.images.createFromBase64(dto);
   }
 
+  @Post('delete-many')
+  @ApiOperation({ summary: 'Delete several images (runs in parallel)' })
+  deleteMany(@Body() dto: DeleteManyDto) {
+    return this.images.removeMany(dto.ids);
+  }
+
   @Get(':id/file')
-  async file(@Param('id') id: string, @Res() res: Response) {
-    const object = await this.images.getFile(id);
+  async file(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
+    // Image content never changes for a given id, so the id is a strong validator.
+    const etag = `"img-${id}"`;
+    if (etagMatches(req.headers['if-none-match'], etag)) {
+      await this.images.findReady(id); // still 404 if deleted
+      res.setHeader('ETag', etag);
+      res.status(304).end();
+      return;
+    }
+    const object = await this.images.getFileStream(id);
     res.setHeader('Content-Type', object.contentType);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${object.name.replace(/"/g, '')}"`,
-    );
-    res.send(object.body);
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', IMMUTABLE);
+    if (object.contentLength) res.setHeader('Content-Length', object.contentLength);
+    res.setHeader('Content-Disposition', contentDisposition('inline', object.name));
+    pipeStream(object.body, res);
+  }
+
+  @Get(':id/thumb')
+  @ApiOperation({ summary: 'Thumbnail (WebP, 320px)' })
+  async thumb(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
+    const etag = `"ithumb-${id}"`;
+    if (etagMatches(req.headers['if-none-match'], etag)) {
+      res.setHeader('ETag', etag);
+      res.status(304).end();
+      return;
+    }
+    const object = await this.images.getThumbStream(id);
+    res.setHeader('Content-Type', object.contentType || 'image/webp');
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', IMMUTABLE);
+    if (object.contentLength) res.setHeader('Content-Length', object.contentLength);
+    pipeStream(object.body, res);
   }
 
   @Delete(':id')

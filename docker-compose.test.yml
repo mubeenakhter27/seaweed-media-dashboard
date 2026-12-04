@@ -1,0 +1,52 @@
+# End-to-end test stack: the real docker-compose.yml plus a local SeaweedFS.
+# Used by scripts/e2e.sh and CI. Runs on separate ports and project name, so it
+# never touches a real deployment:
+#   docker compose -p seaweed-e2e -f docker-compose.yml -f docker-compose.test.yml up -d --build
+services:
+  seaweed:
+    image: chrislusf/seaweedfs:3.80
+    command: server -s3 -dir=/data -master.volumeSizeLimitMB=64 -volume.max=50
+    ports:
+      - "18333:8333"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - app
+
+  backend:
+    env_file: !reset []
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/seaweed-e2e
+      S3_ENDPOINT: http://seaweed:8333
+      S3_BUCKET: e2e-bucket
+      S3_ACCESS_KEY: e2e
+      S3_SECRET_KEY: e2e
+      S3_PREFIX: e2e-images
+      VIDEO_PREFIX: e2e-videos
+      VIDEO_PART_SIZE_MB: "5"
+      ML_API_TOKEN: e2e-ml-token
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: e2e-password
+      JWT_SECRET: e2e-jwt-secret
+      DOMAIN: ""
+      PUBLIC_BASE_URL: ""
+      BACKEND_REPLICAS: "2"
+      LOG_LEVEL: warn
+      MAX_FILE_SIZE_MB: "2"
+      WEBHOOK_SECRET: e2e-webhook-secret
+    # Lets the backend reach the webhook receiver started by the test runner on the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      seaweed:
+        condition: service_healthy
+
+  caddy:
+    ports: !override
+      - "18080:80"
+    environment:
+      DOMAIN: ""
+      ACME_EMAIL: ""

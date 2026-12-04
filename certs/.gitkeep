@@ -1,2 +1,2 @@
-# Place real TLS files here as fullchain.pem and privkey.pem
-# If missing, nginx generates a self-signed cert on first start.
+# Not used any more: Caddy obtains and renews TLS certificates automatically
+# (set DOMAIN and ACME_EMAIL in .env). Kept only so old checkouts do not break.

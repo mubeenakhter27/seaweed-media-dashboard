@@ -3,20 +3,5 @@
 }
 
 {$DOMAIN} {
-	encode gzip
-	request_body {
-		max_size 25MB
-	}
-
-	handle /api/* {
-		reverse_proxy backend:3000 {
-			flush_interval -1
-		}
-	}
-
-	handle {
-		root * /srv
-		try_files {path} /index.html
-		file_server
-	}
+	import /etc/caddy/Caddyfile.api
 }

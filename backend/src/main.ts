@@ -1,11 +1,15 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Logger } from 'nestjs-pino';
 import { json, raw, urlencoded } from 'express';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
+import { envBool } from './config/env.validation';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  app.useLogger(app.get(Logger));
   app.setGlobalPrefix('api');
   app.getHttpAdapter().getInstance().set('trust proxy', 1);
   app.use(cookieParser());
@@ -27,9 +31,32 @@ async function bootstrap() {
       transform: true,
     }),
   );
+
+  if (envBool('API_DOCS_ENABLED', true)) {
+    const config = new DocumentBuilder()
+      .setTitle('Seaweed media dashboard API')
+      .setDescription(
+        'Images, chunked ML video uploads, playback, downloads and admin jobs. ' +
+          'ML endpoints use `Authorization: Bearer <ML_API_TOKEN>`; dashboard endpoints use the login cookie.',
+      )
+      .setVersion('2.0')
+      .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'ml-token')
+      .addCookieAuth('dashboard_session', { type: 'apiKey', in: 'cookie' }, 'dashboard')
+      .build();
+    SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, config), {
+      jsonDocumentUrl: 'api/docs/openapi.json',
+    });
+  }
+
+  // Finish in-flight requests and stop cron jobs on SIGTERM (docker stop / redeploy).
+  app.enableShutdownHooks();
   const port = Number(process.env.PORT || 3000);
-  await app.listen(port, '0.0.0.0');
-  console.log(`API listening on ${port}`);
+  const server = await app.listen(port, '0.0.0.0');
+  // Long range requests and slow ML part uploads must not be cut by Node's defaults.
+  server.requestTimeout = 10 * 60 * 1000;
+  server.headersTimeout = 65 * 1000;
+  server.keepAliveTimeout = 61 * 1000;
+  app.get(Logger).log(`API listening on ${port}`);
 }
 
 bootstrap();
