@@ -3,11 +3,13 @@ import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { DashboardAuthGuard } from '../auth/dashboard-auth.guard';
 import { MaintenanceService } from './maintenance.service';
 import { BackupService } from '../backup/backup.service';
+import { Roles } from '../tenancy/principal';
 
 @ApiTags('admin')
 @ApiCookieAuth('dashboard')
 @Controller('admin')
 @UseGuards(DashboardAuthGuard)
+@Roles('superadmin')
 export class AdminController {
   constructor(
     private readonly maintenance: MaintenanceService,

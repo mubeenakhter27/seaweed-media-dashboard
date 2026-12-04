@@ -14,6 +14,7 @@ import { ThumbnailsService } from '../thumbnails/thumbnails.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { BackupService } from '../backup/backup.service';
 import { OrphansService } from './orphans.service';
+import { TenancyBootstrapService } from '../tenancy/tenancy-bootstrap.service';
 import { envBool, envNum } from '../config/env.validation';
 
 interface JobDef {
@@ -48,6 +49,7 @@ export class MaintenanceService implements OnModuleInit, OnApplicationShutdown {
     private readonly webhooks: WebhooksService,
     private readonly backup: BackupService,
     private readonly orphans: OrphansService,
+    private readonly tenancy: TenancyBootstrapService,
   ) {
     const env = (name: string, fallback: string) => (process.env[name] || '').trim() || fallback;
     this.jobs = [
@@ -111,6 +113,15 @@ export class MaintenanceService implements OnModuleInit, OnApplicationShutdown {
         ttlMs: 2 * 60 * MIN,
         holdMs: 60 * MIN,
         run: () => this.orphans.scan(),
+      },
+      {
+        name: 'migrate-prefixes',
+        description: 'Assign a folder to records that have none (also runs at every startup)',
+        cron: '30 * * * *',
+        enabled: true,
+        ttlMs: 10 * MIN,
+        holdMs: 30 * MIN,
+        run: () => this.tenancy.migrateRecords(),
       },
       {
         name: 'backup',

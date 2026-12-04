@@ -41,6 +41,10 @@ export class VideoRecord {
   @Prop({ required: true })
   name: string;
 
+  /** Client folder (first segment of s3Key). Every query is scoped by it. */
+  @Prop({ default: '' })
+  prefix: string;
+
   @Prop({ default: '' })
   mlJobId: string;
 
@@ -130,6 +134,7 @@ export class VideoRecord {
 export const VideoRecordSchema = SchemaFactory.createForClass(VideoRecord);
 
 VideoRecordSchema.index({ createdAt: -1, _id: -1 });
+VideoRecordSchema.index({ prefix: 1, createdAt: -1, _id: -1 });
 VideoRecordSchema.index({ status: 1, lastActivityAt: 1 });
 VideoRecordSchema.index({ mlJobId: 1, createdAt: -1 });
 VideoRecordSchema.index({ s3Key: 1 });

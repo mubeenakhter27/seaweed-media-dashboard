@@ -22,12 +22,14 @@ import {
   textFilter,
 } from '../common/listing';
 import { ImageRecord, ImageDocument } from './schemas/image.schema';
+import { PrefixesService } from '../tenancy/prefixes.service';
+import { Principal, assertInScope } from '../tenancy/principal';
 import { CreateBase64Dto } from './dto/create-base64.dto';
 
 const NOT_DELETING = { status: { $ne: 'deleting' } };
 const STUCK_DELETING_MS = 5 * 60 * 1000;
 
-export type StreamedFile = Express.Multer.File & { key: string; bucket: string };
+export type StreamedFile = Express.Multer.File & { key: string; bucket: string; prefix: string };
 
 @Injectable()
 export class ImagesService implements OnModuleInit {
@@ -39,6 +41,7 @@ export class ImagesService implements OnModuleInit {
     private readonly s3: S3StorageService,
     private readonly metrics: MetricsService,
     private readonly thumbnails: ThumbnailsService,
+    private readonly prefixes: PrefixesService,
   ) {}
 
   onModuleInit() {
@@ -47,9 +50,11 @@ export class ImagesService implements OnModuleInit {
     });
   }
 
-  async list(query: ListQueryDto = {}) {
+  /** scope: folder to list, or null for all folders (super admin only). */
+  async list(query: ListQueryDto = {}, scope: string | null = null) {
     const limit = query.limit || DEFAULT_PAGE_SIZE;
     const base = andFilters(
+      scope ? { prefix: scope } : null,
       NOT_DELETING,
       dateFilter(query.from, query.to),
       textFilter(query.q, ['name', 'originalName', 'data']),
@@ -74,6 +79,7 @@ export class ImagesService implements OnModuleInit {
   async createFromUpload(file: StreamedFile, name?: string, data?: string) {
     const originalName = file.originalname || 'upload.bin';
     return this.saveRecord(file.key, {
+      prefix: file.prefix,
       name: name?.trim() || originalName,
       data: data || '',
       originalName,
@@ -84,17 +90,19 @@ export class ImagesService implements OnModuleInit {
     });
   }
 
-  async createFromBase64(dto: CreateBase64Dto) {
+  async createFromBase64(dto: CreateBase64Dto, principal: Principal) {
+    const prefix = await this.prefixes.resolveUploadPrefix(principal, dto.prefix);
     const parsed = this.parseBase64(dto.imageBase64);
     const ext = this.extFromMime(parsed.contentType);
     const originalName = `${safeFileName(dto.name)}.${ext}`;
-    const key = this.s3.buildKey(originalName);
+    const key = this.s3.buildKey(prefix, 'images', originalName);
     const stored = await this.s3.putObject({
       key,
       body: parsed.buffer,
       contentType: parsed.contentType,
     });
     return this.saveRecord(key, {
+      prefix,
       name: dto.name,
       data: dto.data || '',
       originalName,
@@ -122,7 +130,8 @@ export class ImagesService implements OnModuleInit {
     }
   }
 
-  async findReady(id: string) {
+  /** principal undefined = system (no folder check). */
+  async findReady(id: string, principal?: Principal) {
     if (!isValidObjectId(id)) {
       throw new NotFoundException('Image not found');
     }
@@ -130,11 +139,12 @@ export class ImagesService implements OnModuleInit {
     if (!doc || doc.status === 'deleting') {
       throw new NotFoundException('Image not found');
     }
+    if (principal) assertInScope(principal, doc.prefix);
     return doc;
   }
 
-  async getFileStream(id: string) {
-    const doc = await this.findReady(id);
+  async getFileStream(id: string, principal: Principal) {
+    const doc = await this.findReady(id, principal);
     const object = await this.s3.getObjectStream(doc.s3Key);
     return {
       doc,
@@ -145,8 +155,8 @@ export class ImagesService implements OnModuleInit {
     };
   }
 
-  async getThumbStream(id: string) {
-    const doc = await this.findReady(id);
+  async getThumbStream(id: string, principal: Principal) {
+    const doc = await this.findReady(id, principal);
     if (doc.thumbStatus !== 'ready' || !doc.thumbKey) {
       throw new NotFoundException('Thumbnail not available');
     }
@@ -154,8 +164,8 @@ export class ImagesService implements OnModuleInit {
     return { doc, ...object };
   }
 
-  async remove(id: string) {
-    const doc = await this.findReady(id);
+  async remove(id: string, principal?: Principal) {
+    const doc = await this.findReady(id, principal);
     await this.imageModel.updateOne(
       { _id: doc._id },
       { $set: { status: 'deleting', deletingAt: new Date() } },
@@ -164,13 +174,13 @@ export class ImagesService implements OnModuleInit {
     return { ok: true };
   }
 
-  async removeMany(ids: string[]) {
+  async removeMany(ids: string[], principal?: Principal) {
     const unique = [...new Set(ids.filter(Boolean))];
     const deleted: string[] = [];
     const failed: { id: string; error: string }[] = [];
     await mapLimit(unique, 5, async (id) => {
       try {
-        await this.remove(id);
+        await this.remove(id, principal);
         deleted.push(id);
       } catch (err: any) {
         failed.push({ id, error: err?.message || 'Delete failed' });
@@ -231,6 +241,7 @@ export class ImagesService implements OnModuleInit {
     return {
       id,
       name: item.name,
+      prefix: item.prefix || '',
       data: item.data,
       originalName: item.originalName,
       contentType: item.contentType,

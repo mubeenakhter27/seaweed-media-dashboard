@@ -44,7 +44,6 @@ export interface ObjectStream {
 export class S3StorageService {
   private readonly client: S3Client;
   readonly bucket: string;
-  readonly prefix: string;
 
   constructor(
     private readonly config: ConfigService,
@@ -58,7 +57,6 @@ export class S3StorageService {
     const maxSockets = Number(this.config.get<string>('S3_MAX_SOCKETS') || 200);
 
     this.bucket = this.config.get<string>('S3_BUCKET') || '';
-    this.prefix = trimSlashes(this.config.get<string>('S3_PREFIX') || 'uploads');
 
     this.client = new S3Client({
       region,
@@ -96,8 +94,10 @@ export class S3StorageService {
     }
   }
 
-  buildKey(originalName: string) {
-    return `${this.prefix}/${randomUUID()}-${safeFileName(originalName)}`;
+  /** e.g. buildKey('client-a', 'images', 'cat.png') -> client-a/images/<uuid>-cat.png */
+  buildKey(prefix: string, folder: string, originalName: string) {
+    const path = [trimSlashes(prefix), trimSlashes(folder)].filter(Boolean).join('/');
+    return `${path}/${randomUUID()}-${safeFileName(originalName)}`;
   }
 
   async putObject(params: {

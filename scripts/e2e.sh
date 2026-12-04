@@ -44,10 +44,16 @@ echo "==> Running end-to-end tests"
 BASE_URL=http://localhost:18080 \
 S3_TEST_ENDPOINT=http://localhost:18333 \
 SAMPLE_MP4="$WORK/sample.mp4" \
+E2E_COMPOSE="${COMPOSE[*]}" \
   node --test --test-concurrency=1 backend/test/e2e.test.mjs
 
 echo "==> Restore drill: drop a collection, restore the latest backup, compare counts"
 MONGO=("${COMPOSE[@]}" exec -T mongo mongosh --quiet seaweed-e2e --eval)
+# Fresh backup first, so it holds everything the tests created.
+JAR="$WORK/cookies"
+curl -fsS -c "$JAR" -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"e2e-password"}' http://localhost:18080/api/auth/login >/dev/null
+curl -fsS -b "$JAR" -X POST http://localhost:18080/api/admin/jobs/backup/run | grep -q '"ran":true'
 before_videos="$("${MONGO[@]}" 'db.videorecords.countDocuments()')"
 before_images="$("${MONGO[@]}" 'db.imagerecords.countDocuments()')"
 "${MONGO[@]}" 'db.videorecords.drop(); db.imagerecords.drop()' >/dev/null

@@ -9,6 +9,10 @@ export class ImageRecord {
   @Prop({ required: true })
   name: string;
 
+  /** Client folder (first segment of s3Key). Every query is scoped by it. */
+  @Prop({ default: '' })
+  prefix: string;
+
   @Prop({ default: '' })
   data: string;
 
@@ -56,6 +60,7 @@ export class ImageRecord {
 export const ImageRecordSchema = SchemaFactory.createForClass(ImageRecord);
 
 ImageRecordSchema.index({ createdAt: -1, _id: -1 });
+ImageRecordSchema.index({ prefix: 1, createdAt: -1, _id: -1 });
 ImageRecordSchema.index({ s3Key: 1 });
 ImageRecordSchema.index({ thumbKey: 1 }, { sparse: true });
 ImageRecordSchema.index({ status: 1 });

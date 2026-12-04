@@ -25,10 +25,18 @@ import { Request, Response } from 'express';
 import { VideosService } from './videos.service';
 import { InitVideoDto } from './dto/init-video.dto';
 import { DeleteManyDto } from './dto/delete-videos.dto';
-import { MlTokenGuard } from './ml-token.guard';
+import { UploadAuthGuard } from './ml-token.guard';
 import { DashboardAuthGuard } from '../auth/dashboard-auth.guard';
 import { S3StorageService } from '../s3/s3.service';
 import { VideoListQueryDto } from '../common/listing';
+import {
+  CurrentUploader,
+  CurrentUser,
+  Principal,
+  Roles,
+  Uploader,
+  scopeFor,
+} from '../tenancy/principal';
 import {
   contentDisposition,
   etagMatches,
@@ -47,9 +55,12 @@ export class VideosController {
   @Get()
   @UseGuards(DashboardAuthGuard)
   @ApiCookieAuth('dashboard')
-  @ApiOperation({ summary: 'List videos (newest first, paginated, filterable)' })
-  list(@Query() query: VideoListQueryDto) {
-    return this.videos.list(query);
+  @ApiOperation({
+    summary:
+      'List videos in your folder (super admin: all folders, or ?prefix=). Newest first, paginated, filterable.',
+  })
+  list(@CurrentUser() user: Principal, @Query() query: VideoListQueryDto) {
+    return this.videos.list(query, scopeFor(user, query.prefix));
   }
 
   @Get('play/:playToken/meta')
@@ -99,8 +110,13 @@ export class VideosController {
   @UseGuards(DashboardAuthGuard)
   @ApiCookieAuth('dashboard')
   @ApiOperation({ summary: 'Poster thumbnail (JPEG, 320px)' })
-  async thumb(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
-    const doc = await this.videos.getThumb(id);
+  async thumb(
+    @CurrentUser() user: Principal,
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const doc = await this.videos.getThumb(id, user);
     const etag = `"vthumb-${doc._id}"`;
     res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
@@ -117,31 +133,35 @@ export class VideosController {
   @Get(':id')
   @UseGuards(DashboardAuthGuard)
   @ApiCookieAuth('dashboard')
-  get(@Param('id') id: string) {
-    return this.videos.get(id);
+  get(@CurrentUser() user: Principal, @Param('id') id: string) {
+    return this.videos.get(id, user);
   }
 
   @Post('delete-many')
   @UseGuards(DashboardAuthGuard)
+  @Roles('superadmin', 'admin')
   @ApiCookieAuth('dashboard')
-  @ApiOperation({ summary: 'Delete several videos (runs in parallel)' })
-  deleteMany(@Body() dto: DeleteManyDto) {
-    return this.videos.removeMany(dto.ids);
+  @ApiOperation({ summary: 'Delete several videos in your folder (admins)' })
+  deleteMany(@CurrentUser() user: Principal, @Body() dto: DeleteManyDto) {
+    return this.videos.removeMany(dto.ids, user);
   }
 
   @Post('uploads')
-  @UseGuards(MlTokenGuard)
+  @UseGuards(UploadAuthGuard)
   @ApiBearerAuth('ml-token')
+  @ApiCookieAuth('dashboard')
   @ApiOperation({
-    summary: 'INIT a chunked upload. Returns id and playUrl immediately.',
+    summary:
+      "INIT a chunked upload. Returns id and playUrl immediately. ML tokens upload into the token's folder.",
   })
-  init(@Body() dto: InitVideoDto) {
-    return this.videos.init(dto);
+  init(@CurrentUploader() uploader: Uploader, @Body() dto: InitVideoDto) {
+    return this.videos.init(dto, uploader);
   }
 
   @Put('uploads/:id/parts')
-  @UseGuards(MlTokenGuard)
+  @UseGuards(UploadAuthGuard)
   @ApiBearerAuth('ml-token')
+  @ApiCookieAuth('dashboard')
   @ApiOperation({
     summary:
       'Upload one part (raw bytes). Every part except the last must be >= 5MB. Parts may be sent in parallel and retried.',
@@ -150,30 +170,33 @@ export class VideosController {
   @ApiQuery({ name: 'partNumber', type: Number, example: 1 })
   @ApiBody({ schema: { type: 'string', format: 'binary' } })
   uploadPart(
+    @CurrentUploader() uploader: Uploader,
     @Param('id') id: string,
     @Query('partNumber') partNumber: string,
     @Req() req: Request,
   ) {
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
-    return this.videos.uploadPart(id, Number(partNumber), body);
+    return this.videos.uploadPart(id, Number(partNumber), body, uploader);
   }
 
   @Post('uploads/:id/complete')
-  @UseGuards(MlTokenGuard)
+  @UseGuards(UploadAuthGuard)
   @ApiBearerAuth('ml-token')
+  @ApiCookieAuth('dashboard')
   @ApiOperation({
     summary: 'Finish the upload. Safe to retry: returns 200 if already complete.',
   })
   @ApiResponse({ status: 409, description: 'Completion already in progress; retry shortly' })
-  complete(@Param('id') id: string) {
-    return this.videos.complete(id);
+  complete(@CurrentUploader() uploader: Uploader, @Param('id') id: string) {
+    return this.videos.complete(id, uploader);
   }
 
   @Delete(':id')
   @UseGuards(DashboardAuthGuard)
+  @Roles('superadmin', 'admin')
   @ApiCookieAuth('dashboard')
-  abort(@Param('id') id: string) {
-    return this.videos.remove(id);
+  abort(@CurrentUser() user: Principal, @Param('id') id: string) {
+    return this.videos.remove(id, user);
   }
 
   private async streamFile(doc: any, req: Request, res: Response, cacheControl: string) {
@@ -201,9 +224,10 @@ export class VideosController {
     if (doc.readyAt || doc.updatedAt) {
       res.setHeader('Last-Modified', new Date(doc.readyAt || doc.updatedAt).toUTCString());
     }
+    // ?download=1 makes the browser save the file instead of playing it.
     res.setHeader(
       'Content-Disposition',
-      contentDisposition('inline', doc.originalName || doc.name),
+      contentDisposition(req.query.download ? 'attachment' : 'inline', doc.originalName || doc.name),
     );
 
     const rangeHeader = req.headers.range;

@@ -41,6 +41,12 @@ export class ListQueryDto {
   @IsOptional()
   @IsDateString()
   to?: string;
+
+  /** Folder to list. Super admin: any (omit for all). Others: only their own. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(63)
+  prefix?: string;
 }
 
 export class VideoListQueryDto extends ListQueryDto {

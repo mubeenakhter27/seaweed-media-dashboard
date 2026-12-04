@@ -1,32 +1,49 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
-  UnauthorizedException,
 } from '@nestjs/common';
-import { timingSafeEqual } from 'crypto';
+import { TokensService } from '../tenancy/tokens.service';
+import { AuthService, SESSION_COOKIE } from '../auth/auth.service';
+import { Uploader } from '../tenancy/principal';
 
+/**
+ * Video upload endpoints accept either:
+ *  - an ML token (Authorization: Bearer <token> or X-ML-Token), which fixes the folder, or
+ *  - a dashboard login with role superadmin/admin (browser uploads from the dashboard).
+ * Sets req.uploader.
+ */
 @Injectable()
-export class MlTokenGuard implements CanActivate {
-  canActivate(context: ExecutionContext) {
-    const expected = (process.env.ML_API_TOKEN || '').trim();
-    if (!expected) {
-      throw new UnauthorizedException('ML_API_TOKEN is not configured');
-    }
+export class UploadAuthGuard implements CanActivate {
+  constructor(
+    private readonly tokens: TokensService,
+    private readonly auth: AuthService,
+  ) {}
+
+  async canActivate(context: ExecutionContext) {
     const req = context.switchToHttp().getRequest();
     const header = String(req.headers.authorization || '');
     const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     const alt = String(req.headers['x-ml-token'] || '').trim();
-    if (matches(bearer, expected) || matches(alt, expected)) {
-      return true;
+    const raw = bearer || alt;
+
+    let uploader: Uploader;
+    if (raw || !req.cookies?.[SESSION_COOKIE]) {
+      const token = await this.tokens.verify(raw);
+      uploader = { kind: 'ml', prefix: token.prefix, tokenId: token.tokenId };
+    } else {
+      const principal = await this.auth.verify(req.cookies[SESSION_COOKIE]);
+      if (principal.role === 'user') {
+        throw new ForbiddenException('Viewers cannot upload');
+      }
+      req.user = principal;
+      uploader = { kind: 'user', principal };
     }
-    throw new UnauthorizedException('Missing or invalid ML API token');
+    req.uploader = uploader;
+    return true;
   }
 }
 
-function matches(given: string, expected: string) {
-  if (!given || given.length !== expected.length) {
-    return false;
-  }
-  return timingSafeEqual(Buffer.from(given), Buffer.from(expected));
-}
+/** @deprecated kept so older imports still compile; use UploadAuthGuard. */
+export const MlTokenGuard = UploadAuthGuard;

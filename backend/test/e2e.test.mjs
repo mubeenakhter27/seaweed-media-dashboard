@@ -43,10 +43,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
 async function api(path, opts = {}) {
-  const res = await fetch(`${BASE}${path}`, {
-    ...opts,
-    headers: { ...(cookie ? { Cookie: cookie } : {}), ...(opts.headers || {}) },
-  });
+  const { as, json, ...rest } = opts;
+  const useCookie = as !== undefined ? as : cookie;
+  const headers = { ...(useCookie ? { Cookie: useCookie } : {}), ...(rest.headers || {}) };
+  if (json !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    rest.body = JSON.stringify(json);
+    rest.method = rest.method || 'POST';
+  }
+  const res = await fetch(`${BASE}${path}`, { ...rest, headers });
   const buf = Buffer.from(await res.arrayBuffer());
   let body = buf;
   if ((res.headers.get('content-type') || '').includes('json')) {
@@ -265,8 +270,9 @@ test('images: streamed upload, thumbnail, pagination, search, size limit', async
     const form = new FormData();
     form.append('file', new Blob([png], { type: 'image/png' }), `${color}.png`);
     form.append('name', `e2e-${color}`);
-    const res = await api('/api/images/upload', { method: 'POST', body: form });
+    const res = await api('/api/images/upload?prefix=ml-videos', { method: 'POST', body: form });
     assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.prefix, 'ml-videos');
     assert.equal(res.body.size, png.length);
     ids.push(res.body.id);
   }
@@ -300,13 +306,13 @@ test('images: streamed upload, thumbnail, pagination, search, size limit', async
   assert.ok(meta.width <= 320);
 
   // Over MAX_FILE_SIZE_MB (2 in the test stack): rejected, and nothing left in SeaweedFS.
-  const before = await countObjects('e2e-images/');
+  const before = await countObjects('ml-videos/images/');
   const form = new FormData();
   form.append('file', new Blob([randomBytes(3 * MB)], { type: 'image/png' }), 'big.png');
-  const big = await api('/api/images/upload', { method: 'POST', body: form });
+  const big = await api('/api/images/upload?prefix=ml-videos', { method: 'POST', body: form });
   assert.equal(big.status, 413);
   await sleep(500);
-  assert.equal(await countObjects('e2e-images/'), before, 'rejected upload must not leave an object');
+  assert.equal(await countObjects('ml-videos/images/'), before, 'rejected upload must not leave an object');
 });
 
 test('video list filters and pagination', async () => {
@@ -367,7 +373,7 @@ test('bulk delete removes records and storage', async () => {
 test('admin jobs: backup, orphan scan, recovery', async () => {
   const jobs = await api('/api/admin/jobs');
   const names = jobs.body.map((j) => j.name);
-  for (const n of ['backup', 'orphans', 'stale-uploads', 'recover-stuck', 'thumbnails', 'webhooks', 'retention']) {
+  for (const n of ['backup', 'orphans', 'stale-uploads', 'recover-stuck', 'thumbnails', 'webhooks', 'retention', 'migrate-prefixes']) {
     assert.ok(names.includes(n), `missing job ${n}`);
   }
 
@@ -388,4 +394,247 @@ test('admin jobs: backup, orphan scan, recovery', async () => {
 
   const anon = await fetch(`${BASE}/api/admin/jobs`);
   assert.equal(anon.status, 401);
+});
+
+
+// ------------------------------------------------------------------ multi-client folders & roles
+
+async function loginAs(username, password) {
+  const res = await api('/api/auth/login', { as: '', json: { username, password } });
+  assert.equal(res.status, 201, `login ${username}: ${JSON.stringify(res.body)}`);
+  return String(res.headers.get('set-cookie')).split(';')[0];
+}
+
+async function mlUpload(token, extra = {}) {
+  const auth = { Authorization: `Bearer ${token}` };
+  const init = await api('/api/videos/uploads', {
+    as: '',
+    headers: auth,
+    json: { name: 'tenant-clip', mlJobId: 'store-9/cam-1', ...extra },
+  });
+  assert.equal(init.status, 201, JSON.stringify(init.body));
+  const part = await api(`/api/videos/uploads/${init.body.id}/parts?partNumber=1`, {
+    as: '',
+    method: 'PUT',
+    headers: { ...auth, 'Content-Type': 'application/octet-stream' },
+    body: randomBytes(MB),
+  });
+  assert.equal(part.status, 200, JSON.stringify(part.body));
+  const done = await api(`/api/videos/uploads/${init.body.id}/complete`, {
+    as: '',
+    method: 'POST',
+    headers: auth,
+  });
+  assert.equal(done.body.status, 'ready');
+  return done.body;
+}
+
+test('legacy data: env ML token and existing records are mapped to folders', async () => {
+  const me = await api('/api/auth/me');
+  assert.equal(me.body.role, 'superadmin');
+  assert.equal(me.body.permissions.managePrefixes, true);
+
+  const prefixes = await api('/api/prefixes');
+  assert.ok(prefixes.body.some((p) => p.name === 'ml-videos'), 'legacy token folder exists');
+  const tokens = await api('/api/tokens?prefix=ml-videos');
+  const legacy = tokens.body.find((t) => /Legacy/.test(t.name));
+  assert.ok(legacy, 'legacy token imported');
+  const revealed = await api(`/api/tokens/${legacy.id}/reveal`);
+  assert.equal(revealed.body.token, 'e2e-ml-token');
+
+  const compose = process.env.E2E_COMPOSE;
+  if (!compose) return;
+  // A record written by the old version (no prefix field) gets one from its S3 key.
+  execFileSync('sh', ['-c', `${compose} exec -T mongo mongosh --quiet seaweed-e2e --eval '
+    db.videorecords.insertOne({ name: "old", s3Key: "old-client/job/x.mp4", s3Bucket: "e2e-bucket",
+      status: "ready", size: 1, parts: [], createdAt: new Date(), updatedAt: new Date() })'`]);
+  const run = await api('/api/admin/jobs/migrate-prefixes/run', { method: 'POST' });
+  assert.equal(run.body.ran, true, JSON.stringify(run.body));
+  assert.equal(run.body.result.videos, 1);
+  const list = await api('/api/videos?prefix=old-client');
+  assert.equal(list.body.items.length, 1);
+  assert.equal(list.body.items[0].prefix, 'old-client');
+});
+
+test('folders, roles and isolation between clients', async () => {
+  // Super admin creates two client folders.
+  for (const name of ['client-a', 'client-b']) {
+    const r = await api('/api/prefixes', { json: { name, displayName: name.toUpperCase() } });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+  }
+  assert.equal((await api('/api/prefixes', { json: { name: 'client-a' } })).status, 409);
+  assert.equal((await api('/api/prefixes', { json: { name: 'Bad Name!' } })).status, 400);
+  assert.equal((await api('/api/prefixes', { json: { name: 'backups' } })).status, 400);
+
+  // One ML token per folder.
+  const tokA = await api('/api/tokens', { json: { prefix: 'client-a', name: 'A pipeline' } });
+  const tokB = await api('/api/tokens', { json: { prefix: 'client-b' } });
+  assert.equal(tokA.status, 201);
+  assert.match(tokA.body.token, /^[a-f0-9]{64}$/);
+
+  // ML upload lands in the token's folder, whatever the request says.
+  const vidA = await mlUpload(tokA.body.token, { prefix: 'client-b' });
+  assert.equal(vidA.prefix, 'client-a');
+  assert.match(vidA.s3Key, /^client-a\/store-9\/cam-1\//);
+  const vidB = await mlUpload(tokB.body.token);
+  assert.equal(vidB.prefix, 'client-b');
+
+  // Token B cannot continue an upload of folder A.
+  const initA = await api('/api/videos/uploads', {
+    as: '',
+    headers: { Authorization: `Bearer ${tokA.body.token}` },
+    json: { name: 'cross' },
+  });
+  const cross = await api(`/api/videos/uploads/${initA.body.id}/parts?partNumber=1`, {
+    as: '',
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${tokB.body.token}`, 'Content-Type': 'application/octet-stream' },
+    body: randomBytes(10),
+  });
+  assert.equal(cross.status, 404);
+
+  // Accounts: admins per folder.
+  for (const [username, prefix] of [['admin-a', 'client-a'], ['admin-b', 'client-b']]) {
+    const r = await api('/api/users', { json: { username, password: 'password-123', role: 'admin', prefix } });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+  }
+  const adminA = await loginAs('admin-a', 'password-123');
+  const adminB = await loginAs('admin-b', 'password-123');
+
+  const meA = await api('/api/auth/me', { as: adminA });
+  assert.equal(meA.body.prefix, 'client-a');
+  assert.equal(meA.body.permissions.manageTokens, false);
+
+  // Admin A only sees folder A.
+  const listA = await api('/api/videos', { as: adminA });
+  assert.ok(listA.body.items.length >= 1);
+  listA.body.items.forEach((v) => assert.equal(v.prefix, 'client-a'));
+  assert.equal((await api('/api/videos?prefix=client-b', { as: adminA })).status, 403);
+  assert.equal((await api(`/api/videos/${vidB.id}`, { as: adminA })).status, 404);
+  assert.equal((await api(`/api/videos/${vidB.id}`, { as: adminA, method: 'DELETE' })).status, 404);
+  const prefA = await api('/api/prefixes', { as: adminA });
+  assert.deepEqual(prefA.body.map((p) => p.name), ['client-a']);
+  assert.equal(prefA.body[0].stats.videos >= 1, true);
+
+  // Admin A can view (not create) folder A's token.
+  const tokensA = await api('/api/tokens', { as: adminA });
+  assert.ok(tokensA.body.length >= 1);
+  tokensA.body.forEach((t) => assert.equal(t.prefix, 'client-a'));
+  const shown = await api(`/api/tokens/${tokA.body.id}/reveal`, { as: adminA });
+  assert.equal(shown.body.token, tokA.body.token);
+  assert.equal((await api(`/api/tokens/${tokB.body.id}/reveal`, { as: adminA })).status, 404);
+  assert.equal((await api('/api/tokens', { as: adminA, json: { prefix: 'client-a' } })).status, 403);
+  assert.equal((await api('/api/prefixes', { as: adminA, json: { name: 'zzz' } })).status, 403);
+  assert.equal((await api('/api/admin/jobs', { as: adminA })).status, 403);
+
+  // Admin A creates a viewer in A; cannot create admins or users elsewhere.
+  const viewer = await api('/api/users', {
+    as: adminA,
+    json: { username: 'viewer-a', password: 'password-123', role: 'user' },
+  });
+  assert.equal(viewer.status, 201, JSON.stringify(viewer.body));
+  assert.equal(viewer.body.prefix, 'client-a');
+  assert.equal(
+    (await api('/api/users', { as: adminA, json: { username: 'x-admin', password: 'password-123', role: 'admin' } })).status,
+    403,
+  );
+  assert.equal(
+    (await api('/api/users', { as: adminA, json: { username: 'x-user', password: 'password-123', role: 'user', prefix: 'client-b' } })).status,
+    403,
+  );
+  const usersA = await api('/api/users', { as: adminA });
+  usersA.body.forEach((u) => assert.equal(u.prefix, 'client-a'));
+
+  // Admin A uploads an image and a video from the dashboard; both land in A.
+  const png = await sharp({ create: { width: 64, height: 64, channels: 3, background: 'white' } }).png().toBuffer();
+  const form = new FormData();
+  form.append('file', new Blob([png], { type: 'image/png' }), 'a.png');
+  const img = await api('/api/images/upload', { as: adminA, method: 'POST', body: form });
+  assert.equal(img.status, 201, JSON.stringify(img.body));
+  assert.equal(img.body.prefix, 'client-a');
+  const dashInit = await api('/api/videos/uploads', { as: adminA, json: { name: 'from-dashboard' } });
+  assert.equal(dashInit.status, 201, JSON.stringify(dashInit.body));
+  assert.equal(dashInit.body.prefix, 'client-a');
+  await api(`/api/videos/uploads/${dashInit.body.id}/parts?partNumber=1`, {
+    as: adminA,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: randomBytes(MB),
+  });
+  const dashDone = await api(`/api/videos/uploads/${dashInit.body.id}/complete`, { as: adminA, method: 'POST' });
+  assert.equal(dashDone.body.status, 'ready');
+
+  // Super admin without a folder cannot upload "nowhere".
+  assert.equal((await api('/api/videos/uploads', { json: { name: 'no-folder' } })).status, 400);
+
+  // Viewer: read + download only.
+  const viewerA = await loginAs('viewer-a', 'password-123');
+  const vList = await api('/api/videos', { as: viewerA });
+  vList.body.items.forEach((v) => assert.equal(v.prefix, 'client-a'));
+  assert.equal((await api(`/api/videos/${vidA.id}`, { as: viewerA, method: 'DELETE' })).status, 403);
+  assert.equal((await api('/api/videos/delete-many', { as: viewerA, json: { ids: [vidA.id] } })).status, 403);
+  assert.equal((await api(`/api/images/${img.body.id}`, { as: viewerA, method: 'DELETE' })).status, 403);
+  assert.equal((await api('/api/videos/uploads', { as: viewerA, json: { name: 'nope' } })).status, 403);
+  const vForm = new FormData();
+  vForm.append('file', new Blob([png], { type: 'image/png' }), 'v.png');
+  assert.equal((await api('/api/images/upload', { as: viewerA, method: 'POST', body: vForm })).status, 403);
+  assert.equal((await api('/api/users', { as: viewerA })).status, 403);
+  assert.equal((await api('/api/tokens', { as: viewerA })).status, 403);
+  const imgFile = await api(`/api/images/${img.body.id}/file?download=1`, { as: viewerA });
+  assert.equal(imgFile.status, 200);
+  assert.match(imgFile.headers.get('content-disposition'), /^attachment/);
+  const zipOk = await api(`/api/downloads/zip?videos=${vidA.id}`, { as: viewerA });
+  assert.equal(zipOk.status, 200);
+  const zipOther = await api(`/api/downloads/zip?videos=${vidB.id}`, { as: viewerA });
+  assert.equal(zipOther.status, 400, 'other folders are invisible in zips');
+
+  // Admin B cannot touch A's data.
+  assert.equal((await api(`/api/images/${img.body.id}/file`, { as: adminB })).status, 404);
+
+  // Disabling a user ends their session (cache is <= 30s per replica).
+  const viewerId = viewer.body.id;
+  assert.equal((await api(`/api/users/${viewerId}`, { method: 'PATCH', json: { disabled: true } })).status, 200);
+  await eventually(async () => (await api('/api/videos', { as: viewerA })).status === 401, {
+    timeout: 45_000,
+    what: 'disabled user to be signed out',
+  });
+  assert.equal((await api('/api/auth/login', { as: '', json: { username: 'viewer-a', password: 'password-123' } })).status, 401);
+
+  // Revoking a token stops ML uploads (cache is <= 30s per replica).
+  assert.equal((await api(`/api/tokens/${tokB.body.id}`, { method: 'DELETE' })).status, 200);
+  await eventually(
+    async () =>
+      (await api('/api/videos/uploads', {
+        as: '',
+        headers: { Authorization: `Bearer ${tokB.body.token}` },
+        json: { name: 'after-revoke' },
+      })).status === 401,
+    { timeout: 45_000, what: 'revoked token to be rejected' },
+  );
+
+  // Non-empty folders cannot be deleted; empty ones can.
+  assert.equal((await api('/api/prefixes/client-a', { method: 'DELETE' })).status, 409);
+  assert.equal((await api('/api/prefixes', { json: { name: 'tmp-empty' } })).status, 201);
+  assert.equal((await api('/api/prefixes/tmp-empty', { method: 'DELETE' })).status, 200);
+
+  // Super admin sees everything, or one folder on request.
+  const all = await api('/api/videos?limit=200');
+  const folders = new Set(all.body.items.map((v) => v.prefix));
+  ['client-a', 'client-b', 'ml-videos'].forEach((f) => assert.ok(folders.has(f), `superadmin sees ${f}`));
+  const onlyB = await api('/api/videos?prefix=client-b');
+  onlyB.body.items.forEach((v) => assert.equal(v.prefix, 'client-b'));
+
+  // Password change keeps the current session and ends the others.
+  const adminA2 = await loginAs('admin-a', 'password-123');
+  const changed = await api('/api/auth/password', {
+    as: adminA,
+    json: { currentPassword: 'password-123', newPassword: 'password-456' },
+  });
+  assert.equal(changed.status, 201, JSON.stringify(changed.body));
+  const fresh = String(changed.headers.get('set-cookie')).split(';')[0];
+  assert.equal((await api('/api/auth/me', { as: fresh })).status, 200);
+  await eventually(async () => (await api('/api/auth/me', { as: adminA2 })).status === 401, {
+    timeout: 45_000,
+    what: 'old session to end after password change',
+  });
 });

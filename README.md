@@ -16,13 +16,38 @@ The public VM only exposes **80** and **443**. SeaweedFS stays on the internal n
 
 ```bash
 cp .env.example .env
-nano .env        # S3_*, ML_API_TOKEN, ADMIN_PASSWORD, JWT_SECRET, DOMAIN, ACME_EMAIL
+nano .env        # S3_*, ADMIN_USERNAME/ADMIN_PASSWORD, JWT_SECRET, DOMAIN, ACME_EMAIL
 docker compose up -d --build
 ```
 
 - With `DOMAIN` + `ACME_EMAIL` set, Caddy gets a Let's Encrypt certificate. Without them it serves HTTP on port 80.
 - The backend **refuses to start** if a required setting is missing or still `replace-me`. The error lists every problem: `docker compose logs backend`.
 - Two backend replicas run by default (`BACKEND_REPLICAS`). If one crashes or hangs, Caddy retries the request on the other. Note that `docker compose up -d --build` still recreates both together, so there is a short gap on redeploy.
+
+## Clients, folders and roles
+
+There is one bucket (`S3_BUCKET`). Every client gets a **folder** (a prefix) in it, created by the super admin from the dashboard. Nothing about folders goes in `.env`.
+
+```
+bucket/
+  client-a/<store>/<cam>/<uuid>-clip.mp4     videos (ML jobs)
+  client-a/images/<uuid>-photo.png           images
+  ml-videos/...                              the original ML folder
+```
+
+| Role | Sees | Can do |
+|---|---|---|
+| **Super admin** | all folders | create/delete folders, create admins and viewers anywhere, create/revoke ML tokens, upload/delete anywhere, run jobs |
+| **Admin** | own folder | upload and delete videos/images, create viewers in the folder, view the folder's ML tokens |
+| **Viewer** | own folder | watch and download (single files or zip) |
+
+- **First start:** the super admin is created from `ADMIN_USERNAME` / `ADMIN_PASSWORD` if no super admin exists yet. After that, change the password in *My account*; the env values are not used again.
+- **ML tokens:** one or more per folder, created on the *ML tokens* page. Uploads with a token always land in that token's folder, whatever the request says. Admins of the folder can view (copy) the token; only the super admin creates or revokes them. A revoked token stops working within 30 s.
+- **Existing token:** `ML_API_TOKEN` from `.env` (if set) is imported once as a token for `LEGACY_ML_PREFIX` (default `ml-videos`), so the ML team keeps working unchanged.
+- **Existing data:** records from before folders existed get their folder from the first part of their S3 key (on start and hourly by the `migrate-prefixes` job). The folder then appears on the overview.
+- **Lost super admin password:** `docker compose exec backend node dist/cli/reset-password.js <username> '<new password>'`.
+
+Access checks run in the API, not only in the UI. A record in another folder answers 404, as if it did not exist. User and token lookups are cached for up to 30 s per replica, so disabling a user or revoking a token takes up to 30 s to apply everywhere (password changes and new logins apply at once).
 
 ## Features
 
@@ -58,8 +83,9 @@ ML integration details and curl examples: `VIDEO_API_TEST.txt`. SeaweedFS CLI co
 | `backup` | `BACKUP_CRON` (02:00) | MongoDB backup into SeaweedFS |
 | `retention` | `RETENTION_CRON` (03:00) | delete old items (only if retention days > 0) |
 | `orphans` | `ORPHAN_CRON` (Sun 04:00) | report objects with no DB record (`ORPHAN_CLEANUP=true` deletes them) |
+| `migrate-prefixes` | hourly | give records without a folder one, from their S3 key |
 
-List them or run one now while logged in to the dashboard:
+List them or run one now while logged in to the dashboard as super admin:
 - `GET /api/admin/jobs` lists the jobs.
 - `POST /api/admin/jobs/<name>/run` runs one now.
 
@@ -101,11 +127,17 @@ The e2e stack uses its own project name (`seaweed-e2e`), its own ports (18080, 1
 - the e2e suite
 - a Trivy image scan
 
-## Images API (dashboard login)
+## Dashboard API (login cookie)
 
-- `GET /api/images?limit=&cursor=&q=&from=&to=`: returns `{ items, nextCursor, total }`
-- `POST /api/images/upload`: multipart `file`, optional `name`, `data`
-- `POST /api/images/base64`: JSON `{ name, data?, imageBase64 }`
-- `GET /api/images/:id/file`, `GET /api/images/:id/thumb`
-- `DELETE /api/images/:id`, `POST /api/images/delete-many { ids }`
+All lists are limited to the caller's folder. The super admin may pass `?prefix=<folder>` to pick one (or omit it for all); for uploads the super admin must pass it.
+
+- `GET /api/auth/me`: role, folder and permissions; `POST /api/auth/password { currentPassword, newPassword }`
+- `GET /api/prefixes`: folders with stats. `POST/PATCH/DELETE /api/prefixes[/:name]` (super admin; delete only when empty)
+- `GET/POST /api/users`, `PATCH/DELETE /api/users/:id` (super admin; admins for viewers of their folder)
+- `GET /api/tokens`, `GET /api/tokens/:id/reveal` (super admin, admins of the folder); `POST /api/tokens { prefix, name }`, `DELETE /api/tokens/:id` (super admin)
+- `GET /api/images?limit=&cursor=&q=&from=&to=&prefix=`: returns `{ items, nextCursor, total }`
+- `POST /api/images/upload?prefix=`: multipart `file`, optional `name`, `data` (admins)
+- `POST /api/images/base64`: JSON `{ name, data?, imageBase64, prefix? }` (admins)
+- `GET /api/images/:id/file[?download=1]`, `GET /api/images/:id/thumb`
+- `DELETE /api/images/:id`, `POST /api/images/delete-many { ids }` (admins)
 - `GET /api/downloads/zip?videos=id,id&images=id,id`: streamed zip, up to 200 items

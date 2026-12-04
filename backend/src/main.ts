@@ -36,8 +36,10 @@ async function bootstrap() {
     const config = new DocumentBuilder()
       .setTitle('Seaweed media dashboard API')
       .setDescription(
-        'Images, chunked ML video uploads, playback, downloads and admin jobs. ' +
-          'ML endpoints use `Authorization: Bearer <ML_API_TOKEN>`; dashboard endpoints use the login cookie.',
+        'Multi-client media store. Each client is a folder (prefix) in one bucket. ' +
+          'Roles: superadmin (all folders), admin (own folder: upload/delete/users), user (own folder: view/download). ' +
+          'ML uploads use `Authorization: Bearer <folder token>` (created by the super admin under ML tokens); ' +
+          'dashboard endpoints use the login cookie.',
       )
       .setVersion('2.0')
       .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'ml-token')

@@ -8,9 +8,9 @@ const REQUIRED = [
   'S3_ACCESS_KEY',
   'S3_SECRET_KEY',
   'JWT_SECRET',
-  'ADMIN_PASSWORD',
-  'ML_API_TOKEN',
 ];
+// ADMIN_USERNAME/ADMIN_PASSWORD: only needed to create the super admin on first start.
+// ML_API_TOKEN: optional legacy token, imported once as the token of LEGACY_ML_PREFIX.
 
 const NUMERIC: Record<string, { min: number }> = {
   PORT: { min: 1 },
@@ -62,6 +62,9 @@ export function validateEnv(config: Record<string, unknown>) {
   }
   if (str('ML_API_TOKEN') === 'replace-me' || str('JWT_SECRET') === 'replace-me') {
     errors.push('ML_API_TOKEN / JWT_SECRET still have the placeholder value "replace-me"');
+  }
+  if (str('ADMIN_PASSWORD') === 'replace-me') {
+    errors.push('ADMIN_PASSWORD still has the placeholder value "replace-me"');
   }
 
   if (errors.length) {

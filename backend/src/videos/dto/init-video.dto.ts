@@ -39,6 +39,15 @@ export class InitVideoDto {
   size?: number;
 
   /**
+   * Target folder. Only used for dashboard uploads by the super admin;
+   * ML tokens always upload into their own folder.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(63)
+  prefix?: string;
+
+  /**
    * Optional webhook. When the video becomes ready, the server POSTs
    * {"event":"video.ready","video":{...}} here, retrying with backoff on failure.
    */

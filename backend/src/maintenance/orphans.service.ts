@@ -7,6 +7,7 @@ import { envBool } from '../config/env.validation';
 import { trimSlashes } from '../common/paths';
 import { ImageRecord, ImageDocument } from '../images/schemas/image.schema';
 import { VideoRecord, VideoDocument } from '../videos/schemas/video.schema';
+import { PrefixesService } from '../tenancy/prefixes.service';
 
 const MIN_AGE_MS = 24 * 3600e3; // ignore very new objects (uploads in flight)
 
@@ -23,14 +24,14 @@ export class OrphansService {
     @InjectModel(VideoRecord.name) private readonly videoModel: Model<VideoDocument>,
     private readonly s3: S3StorageService,
     private readonly metrics: MetricsService,
+    private readonly prefixesService: PrefixesService,
   ) {}
 
   async scan() {
     const cleanup = envBool('ORPHAN_CLEANUP', false);
     const backupPrefix = trimSlashes(process.env.BACKUP_PREFIX || 'backups/mongo');
-    const prefixes = [
-      ...new Set([this.s3.prefix, trimSlashes(process.env.VIDEO_PREFIX || 'ml-videos')]),
-    ].filter(Boolean);
+    // Every client folder (each is a top-level folder in the bucket).
+    const prefixes = [...(await this.prefixesService.allNames())].filter(Boolean);
     const cutoff = Date.now() - MIN_AGE_MS;
 
     let scanned = 0;

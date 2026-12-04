@@ -19,6 +19,7 @@ import { contentDisposition } from '../common/http';
 import { safeFileName } from '../common/paths';
 import { ImageRecord, ImageDocument } from '../images/schemas/image.schema';
 import { VideoRecord, VideoDocument } from '../videos/schemas/video.schema';
+import { CurrentUser, Principal, isSuper } from '../tenancy/principal';
 
 const MAX_ITEMS = 200;
 
@@ -49,6 +50,7 @@ export class DownloadsController {
   @ApiQuery({ name: 'videos', required: false, description: 'Comma-separated video ids' })
   @ApiQuery({ name: 'images', required: false, description: 'Comma-separated image ids' })
   async zip(
+    @CurrentUser() user: Principal,
     @Query('videos') videosRaw: string | undefined,
     @Query('images') imagesRaw: string | undefined,
     @Req() req: Request,
@@ -63,12 +65,16 @@ export class DownloadsController {
       throw new BadRequestException(`At most ${MAX_ITEMS} items per zip`);
     }
 
+    // Admins/users only ever get items from their own folder.
+    const scope = isSuper(user) ? {} : { prefix: user.prefix || '__none__' };
     const [videos, images] = await Promise.all([
       videoIds.length
-        ? this.videoModel.find({ _id: { $in: videoIds }, status: 'ready' }).lean()
+        ? this.videoModel.find({ _id: { $in: videoIds }, status: 'ready', ...scope }).lean()
         : [],
       imageIds.length
-        ? this.imageModel.find({ _id: { $in: imageIds }, status: { $ne: 'deleting' } }).lean()
+        ? this.imageModel
+            .find({ _id: { $in: imageIds }, status: { $ne: 'deleting' }, ...scope })
+            .lean()
         : [],
     ]);
     const entries = [

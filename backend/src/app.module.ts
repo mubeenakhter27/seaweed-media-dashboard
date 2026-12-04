@@ -15,6 +15,7 @@ import { JobsModule } from './jobs/jobs.module';
 import { S3Module } from './s3/s3.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { DownloadsModule } from './downloads/downloads.module';
+import { TenancyModule } from './tenancy/tenancy.module';
 
 @Module({
   imports: [
@@ -62,6 +63,7 @@ import { DownloadsModule } from './downloads/downloads.module';
         maxPoolSize: 50,
       }),
     }),
+    TenancyModule,
     AuthModule,
     ImagesModule,
     VideosModule,

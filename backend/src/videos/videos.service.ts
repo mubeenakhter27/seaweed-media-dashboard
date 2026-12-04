@@ -29,6 +29,8 @@ import { envNum } from '../config/env.validation';
 import { VideoRecord, VideoDocument } from './schemas/video.schema';
 import { InitVideoDto } from './dto/init-video.dto';
 import { maxVideoBytes, partSizeBytes, videoToPublic } from './video-public';
+import { PrefixesService } from '../tenancy/prefixes.service';
+import { Principal, Uploader, assertInScope, isSuper } from '../tenancy/principal';
 
 const LISTABLE_STATUSES = ['uploading', 'completing', 'ready', 'expired'];
 const STUCK_COMPLETING_MS = 10 * 60 * 1000;
@@ -45,6 +47,7 @@ export class VideosService implements OnModuleInit {
     private readonly metrics: MetricsService,
     private readonly thumbnails: ThumbnailsService,
     private readonly webhooks: WebhooksService,
+    private readonly prefixes: PrefixesService,
   ) {}
 
   onModuleInit() {
@@ -61,13 +64,15 @@ export class VideosService implements OnModuleInit {
     return videoToPublic(item);
   }
 
-  async list(query: VideoListQueryDto = {}) {
+  /** scope: folder to list, or null for all folders (super admin only). */
+  async list(query: VideoListQueryDto = {}, scope: string | null = null) {
     const limit = query.limit || DEFAULT_PAGE_SIZE;
     if (query.status && !LISTABLE_STATUSES.includes(query.status)) {
       throw new BadRequestException(`status must be one of ${LISTABLE_STATUSES.join(', ')}`);
     }
     const jobPrefix = trimSlashes(query.mlJobId || '');
     const base = andFilters(
+      scope ? { prefix: scope } : null,
       query.status ? { status: query.status } : { status: { $ne: 'deleting' } },
       jobPrefix ? { mlJobId: new RegExp(`^${escapeRegex(jobPrefix)}(/|$)`) } : null,
       dateFilter(query.from, query.to),
@@ -90,15 +95,16 @@ export class VideosService implements OnModuleInit {
     };
   }
 
-  async get(id: string) {
+  async get(id: string, principal: Principal) {
     const doc = await this.findOrThrow(id);
+    assertInScope(principal, doc.prefix);
     return this.toPublic(doc.toObject());
   }
 
-  async init(dto: InitVideoDto) {
+  async init(dto: InitVideoDto, uploader: Uploader) {
     const contentType = dto.contentType || 'video/mp4';
     const originalName = dto.originalName || `${dto.name}.mp4`;
-    const prefix = trimSlashes(process.env.VIDEO_PREFIX || 'ml-videos');
+    const prefix = await this.uploadPrefix(dto, uploader);
     const job = safeJobPath(dto.mlJobId || 'job');
     const key = `${prefix}/${job}/${randomUUID()}-${safeFileName(originalName)}`;
 
@@ -108,6 +114,7 @@ export class VideosService implements OnModuleInit {
     try {
       const doc = await this.videoModel.create({
         name: dto.name.trim(),
+        prefix,
         mlJobId: dto.mlJobId || '',
         originalName,
         s3Key: multipart.key,
@@ -134,7 +141,7 @@ export class VideosService implements OnModuleInit {
     }
   }
 
-  async uploadPart(id: string, partNumber: number, body: Buffer) {
+  async uploadPart(id: string, partNumber: number, body: Buffer, uploader: Uploader) {
     if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
       throw new BadRequestException('partNumber must be an integer between 1 and 10000');
     }
@@ -148,6 +155,7 @@ export class VideosService implements OnModuleInit {
     }
 
     const doc = await this.requireUploading(id);
+    this.assertUploaderScope(uploader, doc.prefix);
     const uploaded = await this.s3.uploadPart({
       key: doc.s3Key,
       uploadId: doc.uploadId,
@@ -208,8 +216,9 @@ export class VideosService implements OnModuleInit {
    *  - completing now -> 409, retry shortly
    *  - SeaweedFS finished but our response was lost -> detected and marked ready
    */
-  async complete(id: string) {
+  async complete(id: string, uploader: Uploader) {
     const current = await this.findOrThrow(id);
+    this.assertUploaderScope(uploader, current.prefix);
     if (current.status === 'ready') {
       return this.toPublic(current.toObject());
     }
@@ -306,13 +315,14 @@ export class VideosService implements OnModuleInit {
     return this.toPublic(finalDoc);
   }
 
-  async removeMany(ids: string[]) {
+  /** principal undefined = system (retention job). */
+  async removeMany(ids: string[], principal?: Principal) {
     const unique = [...new Set(ids.filter(Boolean))];
     const deleted: string[] = [];
     const failed: { id: string; error: string }[] = [];
     await mapLimit(unique, 5, async (id) => {
       try {
-        await this.remove(id);
+        await this.remove(id, principal);
         deleted.push(id);
       } catch (err: any) {
         failed.push({ id, error: err?.message || 'Delete failed' });
@@ -325,8 +335,9 @@ export class VideosService implements OnModuleInit {
    * Mark as deleting first, then remove storage, then the record.
    * If anything fails midway, the record stays hidden as "deleting" and the cleanup job retries.
    */
-  async remove(id: string) {
+  async remove(id: string, principal?: Principal) {
     const doc = await this.findOrThrow(id);
+    if (principal) assertInScope(principal, doc.prefix);
     await this.videoModel.updateOne(
       { _id: doc._id },
       { $set: { status: 'deleting', deletingAt: new Date() } },
@@ -354,8 +365,9 @@ export class VideosService implements OnModuleInit {
     return doc;
   }
 
-  async getThumb(id: string) {
+  async getThumb(id: string, principal: Principal) {
     const doc = await this.findOrThrow(id);
+    assertInScope(principal, doc.prefix);
     if (doc.thumbStatus !== 'ready' || !doc.thumbKey) {
       throw new NotFoundException('Thumbnail not available');
     }
@@ -483,6 +495,26 @@ export class VideosService implements OnModuleInit {
   }
 
   // ---------------------------------------------------------------- helpers
+
+  /** ML token: its folder. Admin: own folder. Super admin: dto.prefix (required). */
+  private async uploadPrefix(dto: InitVideoDto, uploader: Uploader) {
+    if (uploader.kind === 'ml') return uploader.prefix;
+    const p = uploader.principal;
+    if (isSuper(p)) return this.prefixes.requireExisting(dto.prefix);
+    if (dto.prefix && dto.prefix !== p.prefix) {
+      throw new NotFoundException('Folder not found');
+    }
+    return this.prefixes.requireExisting(p.prefix);
+  }
+
+  /** An upload session can only be continued by someone allowed in its folder. */
+  private assertUploaderScope(uploader: Uploader, prefix: string | undefined) {
+    if (uploader.kind === 'ml') {
+      if ((prefix || '') !== uploader.prefix) throw new NotFoundException('Video not found');
+      return;
+    }
+    assertInScope(uploader.principal, prefix);
+  }
 
   private async findOrThrow(id: string) {
     if (!isValidObjectId(id)) {

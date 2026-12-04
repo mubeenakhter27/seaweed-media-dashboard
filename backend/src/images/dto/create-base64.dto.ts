@@ -12,4 +12,9 @@ export class CreateBase64Dto {
   @IsString()
   @MinLength(8)
   imageBase64: string;
+
+  /** Target folder (super admin only; admins always use their own). */
+  @IsOptional()
+  @IsString()
+  prefix?: string;
 }

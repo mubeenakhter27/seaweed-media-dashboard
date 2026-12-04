@@ -35,6 +35,7 @@ export function videoToPublic(item: any) {
   return {
     id,
     name: item.name,
+    prefix: item.prefix || '',
     mlJobId: item.mlJobId,
     originalName: item.originalName,
     contentType: item.contentType,

@@ -7,8 +7,13 @@ Rebuild on the dashboard VM (ports 80/443 only):
   docker compose up -d --build
 
 BASE_URL is the public host, e.g. http://YOUR_PUBLIC_IP  (or https://...)
-ML uploads now require the token in secrets/login-credentials.txt
-Dashboard browser login is separate (username/password in that same file).
+
+Tokens: every client folder has its own ML token(s). The super admin creates
+them on the dashboard page "ML tokens"; admins of a folder can view/copy them.
+A video uploaded with a token ALWAYS lands in that token's folder:
+  bucket/<folder>/<mlJobId>/<uuid>-<name>
+The old ML_API_TOKEN from .env keeps working and uploads to ml-videos/.
+Dashboard browser login is separate (users are managed on the "Users" page).
 
 
 A) Fast proof (25MB dummy file, no real video needed)
